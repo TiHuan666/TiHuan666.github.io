@@ -5,9 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="六道签华——五名角色立绘、六道签途、混沌涌动、专属印记、递增技能费用与天梯段位的二次元单机回合制小游戏。">
   <title>六道签华 · Rokudou Senka</title>
+  <script>
+    (function () {
+      var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+      if (!isMobile) return;
+      var viewport = document.querySelector('meta[name="viewport"]');
+      if (viewport) viewport.setAttribute('content', 'width=2000, user-scalable=no');
+      document.documentElement.classList.add('mobile-web');
+    })();
+  </script>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<script>
+  if (document.documentElement.classList.contains('mobile-web')) {
+    document.body.classList.add('android-app');
+  }
+</script>
   <div class="world-bg" aria-hidden="true">
     <div class="bg-wash bg-wash-a"></div>
     <div class="bg-wash bg-wash-b"></div>
@@ -439,6 +453,16 @@
       </section>
     </section>
   </main>
+
+  <div class="mobile-rotate-overlay" id="mobile-rotate-overlay" aria-hidden="true">
+    <div class="mobile-rotate-card">
+      <span class="mobile-rotate-seal">横</span>
+      <p class="eyebrow">ROTATE YOUR DEVICE</p>
+      <h2>请横屏游玩</h2>
+      <p>六道签局的界面为横屏设计。<br>把手机横过来，即可完整显示全部内容。</p>
+      <span class="mobile-rotate-arrow">↻</span>
+    </div>
+  </div>
 
   <div class="overlay-root" id="overlay-root"></div>
   <div class="toast-root" id="toast-root" aria-live="polite"></div>
