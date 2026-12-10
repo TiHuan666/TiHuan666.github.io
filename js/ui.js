@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   'use strict';
 
   const DATA = window.PaperWarData;
@@ -2007,7 +2007,7 @@
           '<div class="guide-step"><b>04</b><div><strong>回合对决</strong><p>每回合比较双方当前格子的初始点数，点数大者先手。先消耗基础点，再消耗继承点；基础点未用最多继承 2 点，继承点单独延续。同一技能重复使用费用递增。技能命中会叠加或引爆角色专属印记。</p></div></div>' +
           '<div class="guide-step"><b>05</b><div><strong>混沌涌动</strong><p>每消耗 1 点行动点，自己获得 1 点混沌值。混沌值达到 12 时，随机获得一个只作用于自己的增益或减益，然后重新积累。双方都有这套机制；点击战斗 HUD 中的「混沌」可查看当前效果。</p></div></div>' +
           '<div class="guide-step"><b>06</b><div><strong>胜负</strong><p>将对手生命降至 0 即获胜；生命归零或投降则失败；走完 25 回合双方存活为平局。天梯赛会按胜负与连胜结算段位星数。</p></div></div>' +
-          '<div class="guide-tags"><span class="sign-chip sign-gold">大吉 · 每格+2 / 终伤+30% / 混沌增益+30%</span><span class="sign-chip sign-jade">吉 · 终伤+15% / 混沌增益+10%</span><span class="sign-chip sign-ink">平 · 无加成</span><span class="sign-chip sign-amber">凶 · 受伤+10% / 混沌减益+5%</span><span class="sign-chip sign-crimson">大凶 · 受伤+30% / 混沌减益+10%</span></div>' +
+          '<div class="guide-tags"><span class="sign-chip sign-gold">大吉 · 每格+2 / 终伤+30% / 混沌增益+30%（相对）</span><span class="sign-chip sign-jade">吉 · 终伤+15% / 混沌增益+10%（相对）</span><span class="sign-chip sign-ink">平 · 无加成</span><span class="sign-chip sign-amber">凶 · 受伤+10% / 混沌减益+5%（相对）</span><span class="sign-chip sign-crimson">大凶 · 受伤+30% / 混沌减益+10%（相对）</span></div>' +
           '<p class="guide-note">当前全局伤害系数为 0.72，混沌达到 12 点触发；详细规则与角色数值请查看游戏目录旁的「规则」文件夹。</p>' +
         '</div>' +
         '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>开始对弈</span></button></div>' +
@@ -2101,6 +2101,7 @@
     init();
   }
 })();
+
 
 
 

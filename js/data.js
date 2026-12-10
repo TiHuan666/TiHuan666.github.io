@@ -27,8 +27,8 @@
       dmgTaken: 0,
       chaosBuffBonus: 0.30,
       chaosDebuffBonus: 0,
-      effectHtml: '每个格子点数 <span class="num">+2</span>；最终攻击伤害 <span class="num">+30%</span>；混沌增益概率 <span class="num">+30%</span>',
-      short: '每格 +2 · 终伤 +30% · 混沌增益 +30%',
+      effectHtml: '每个格子点数 <span class="num">+2</span>；最终攻击伤害 <span class="num">+30%</span>；混沌增益概率 <span class="num">+30%</span>（相对 50%）',
+      short: '每格 +2 · 终伤 +30% · 混沌增益 +30%（相对）',
       flavor: '朱笔落纸，万事皆宜。'
     },
     {
@@ -42,8 +42,8 @@
       dmgTaken: 0,
       chaosBuffBonus: 0.10,
       chaosDebuffBonus: 0,
-      effectHtml: '最终攻击伤害 <span class="num">+15%</span>；混沌增益概率 <span class="num">+10%</span>',
-      short: '终伤 +15% · 混沌增益 +10%',
+      effectHtml: '最终攻击伤害 <span class="num">+15%</span>；混沌增益概率 <span class="num">+10%</span>（相对 50%）',
+      short: '终伤 +15% · 混沌增益 +10%（相对）',
       flavor: '风送好音，剑意正酣。'
     },
     {
@@ -72,8 +72,8 @@
       dmgTaken: 0.10,
       chaosBuffBonus: 0,
       chaosDebuffBonus: 0.05,
-      effectHtml: '受到的伤害 <span class="num">+10%</span>；混沌减益概率 <span class="num">+5%</span>',
-      short: '受伤 +10% · 混沌减益 +5%',
+      effectHtml: '受到的伤害 <span class="num">+10%</span>；混沌减益概率 <span class="num">+5%</span>（相对 50%）',
+      short: '受伤 +10% · 混沌减益 +5%（相对）',
       flavor: '逆风翻盘，方显本色。'
     },
     {
@@ -87,8 +87,8 @@
       dmgTaken: 0.30,
       chaosBuffBonus: 0,
       chaosDebuffBonus: 0.10,
-      effectHtml: '受到的伤害 <span class="num">+30%</span>；混沌减益概率 <span class="num">+10%</span>',
-      short: '受伤 +30% · 混沌减益 +10%',
+      effectHtml: '受到的伤害 <span class="num">+30%</span>；混沌减益概率 <span class="num">+10%</span>（相对 50%）',
+      short: '受伤 +30% · 混沌减益 +10%（相对）',
       flavor: '墨云压城，亦可破局。'
     }
   ];
@@ -700,4 +700,5 @@
     getChaosEffect: getChaosEffect
   };
 });
+
 

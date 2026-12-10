@@ -344,7 +344,13 @@
     if (side !== 'player' || !state.tag) return 0.5;
     const buff = state.tag.chaosBuffBonus || 0;
     const debuff = state.tag.chaosDebuffBonus || 0;
-    return clamp(0.5 + buff - debuff, 0.05, 0.95);
+    // 以基础 50% 为基数做相对提升：
+    // 大吉 +30% -> 65%；吉 +10% -> 55%；
+    // 凶 debuff +5% -> buff 47.5%；大凶 debuff +10% -> buff 45%。
+    let chance = 0.5;
+    if (buff > 0) chance = 0.5 * (1 + buff);
+    else if (debuff > 0) chance = 1 - 0.5 * (1 + debuff);
+    return clamp(chance, 0.05, 0.95);
   }
 
   function applyChaosEffect(state, side, def) {
