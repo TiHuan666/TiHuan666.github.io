@@ -1,0 +1,2109 @@
+(function () {
+  'use strict';
+
+  const DATA = window.PaperWarData;
+  const Core = window.PaperWarCore;
+  const Ladder = window.PaperWarLadder;
+
+  const App = {
+    screen: 'home',
+    mode: null,
+    ladderProfile: null,
+    ladderAwarded: false,
+    ladderResult: null,
+    playerChar: null,
+    enemyChar: null,
+    routes: null,
+    playerDie: 0,
+    enemyDie: 0,
+    battle: null,
+    tag: null,
+    inputLocked: false,
+    rolling: false,
+    aiPicking: false,
+    botScheduled: false,
+    autoEndScheduled: false,
+    soundOn: true
+  };
+
+  const dom = {};
+  const pendingTimeouts = new Set();
+  let uiGeneration = 0;
+  let diceTimer = null;
+  let routeCountdownTimer = null;
+  let activeOverlay = null;
+
+  /* ------------------------------------------------------------------ */
+  /* 基础工具                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function $(selector, root) {
+    return (root || document).querySelector(selector);
+  }
+
+  function $all(selector, root) {
+    return Array.prototype.slice.call((root || document).querySelectorAll(selector));
+  }
+
+  function later(fn, delay) {
+    const gen = uiGeneration;
+    const id = setTimeout(function () {
+      pendingTimeouts.delete(id);
+      if (gen !== uiGeneration) return;
+      fn();
+    }, delay);
+    pendingTimeouts.add(id);
+    return id;
+  }
+
+  function clearTimers() {
+    uiGeneration += 1;
+    pendingTimeouts.forEach(function (id) { clearTimeout(id); });
+    pendingTimeouts.clear();
+    if (diceTimer) {
+      clearInterval(diceTimer);
+      diceTimer = null;
+    }
+    if (routeCountdownTimer) {
+      clearInterval(routeCountdownTimer);
+      routeCountdownTimer = null;
+    }
+    App.botScheduled = false;
+    App.autoEndScheduled = false;
+  }
+
+  function randomIndex(length) {
+    return Math.floor(Math.random() * length);
+  }
+
+  function randomInt(min, max) {
+    return min + Math.floor(Math.random() * (max - min + 1));
+  }
+
+  function charStyle(char) {
+    return '--accent:' + char.color + ';--accent-soft:' + char.colorSoft + ';--accent-deep:' + char.colorDeep + ';';
+  }
+
+  function stripHtml(html) {
+    return String(html || '').replace(/<[^>]*>/g, '');
+  }
+
+  function skillTypeLabel(type) {
+    return DATA.SKILL_TYPE_LABEL[type] || type;
+  }
+
+  function avatarGlyph(element) {
+    if (!element) return null;
+    const explicit = element.querySelector('.avatar-glyph');
+    if (explicit) return explicit;
+    return Array.prototype.find.call(element.children, function (child) {
+      return child.tagName === 'SPAN' && !child.classList.contains('avatar-art');
+    }) || null;
+  }
+
+  function setAvatar(element, char) {
+    if (!element) return;
+    element.style.setProperty('--accent', char.color);
+    element.style.setProperty('--accent-soft', char.colorSoft);
+    element.style.setProperty('--accent-deep', char.colorDeep);
+    let wrap = element.querySelector('.avatar-art');
+    if (char.portrait) {
+      const source = char.avatar || char.portrait;
+      if (!wrap) {
+        wrap = document.createElement('span');
+        wrap.className = 'avatar-art';
+        element.insertBefore(wrap, element.firstChild);
+      }
+      let img = wrap.querySelector('.avatar-portrait');
+      if (!img) {
+        img = document.createElement('img');
+        img.className = 'avatar-portrait';
+        img.decoding = 'async';
+        wrap.appendChild(img);
+      }
+      img.src = source;
+      img.alt = char.name + ' 形象';
+      img.style.filter = char.avatarFilter || '';
+      element.classList.add('has-portrait');
+    } else {
+      if (wrap) wrap.remove();
+      element.classList.remove('has-portrait');
+    }
+    const glyph = avatarGlyph(element);
+    if (glyph) glyph.textContent = char.glyph;
+  }
+
+  function clearAvatar(element) {
+    if (!element) return;
+    const wrap = element.querySelector('.avatar-art');
+    if (wrap) wrap.remove();
+    element.classList.remove('has-portrait');
+    const glyph = avatarGlyph(element);
+    if (glyph) glyph.textContent = '?';
+  }
+
+  function portraitImg(char, className, alt) {
+    return '<img class="' + (className || 'avatar-portrait') + '" src="' + (char.avatar || char.portrait) + '" alt="' + (alt || char.name + ' 形象') + '"' + (char.avatarFilter ? ' style="filter:' + char.avatarFilter + '"' : '') + ' loading="eager">';
+  }
+
+  function setStageArt(selector, char) {
+    const el = $(selector);
+    if (!el) return;
+    if (!char) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = '<img src="' + char.portrait + '" alt="" aria-hidden="true">';
+  }
+
+  function renderPetalField() {
+    const field = $('#petal-field');
+    if (!field) return;
+    const count = 18;
+    for (let i = 0; i < count; i += 1) {
+      const petal = document.createElement('span');
+      petal.className = 'petal petal-' + (i % 3);
+      petal.style.left = (Math.random() * 100).toFixed(2) + '%';
+      petal.style.setProperty('--size', (6 + Math.random() * 10).toFixed(1) + 'px');
+      petal.style.setProperty('--duration', (11 + Math.random() * 12).toFixed(1) + 's');
+      petal.style.setProperty('--delay', (-Math.random() * 18).toFixed(1) + 's');
+      petal.style.setProperty('--drift', (Math.random() * 120 - 60).toFixed(0) + 'px');
+      field.appendChild(petal);
+    }
+  }
+
+  function showToast(message, tone) {
+    const root = $('#toast-root');
+    if (!root) return;
+    const toast = document.createElement('div');
+    toast.className = 'toast ' + (tone ? 'toast-' + tone : '');
+    toast.textContent = message;
+    root.appendChild(toast);
+    setTimeout(function () {
+      toast.classList.add('is-leaving');
+      setTimeout(function () { toast.remove(); }, 260);
+    }, 2200);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 音效：全部用 WebAudio 合成，无外部素材                              */
+  /* ------------------------------------------------------------------ */
+
+  const Sound = {
+    ctx: null,
+    master: null,
+    init: function () {
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try {
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.22;
+        this.master.connect(this.ctx.destination);
+      } catch (e) {
+        this.ctx = null;
+      }
+    },
+    tone: function (freq, duration, type, volume, delay) {
+      if (!App.soundOn) return;
+      this.init();
+      if (!this.ctx || !this.master) return;
+      const start = this.ctx.currentTime + (delay || 0);
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(volume == null ? 0.12 : volume, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(start);
+      osc.stop(start + duration + 0.03);
+    },
+    click: function () { this.tone(660, 0.06, 'sine', 0.05); },
+    hover: function () { this.tone(880, 0.035, 'sine', 0.02); },
+    diceTick: function () { this.tone(randomInt(540, 880), 0.035, 'triangle', 0.028); },
+    diceStop: function () {
+      this.tone(320, 0.1, 'triangle', 0.11);
+      this.tone(520, 0.16, 'sine', 0.08, 0.08);
+    },
+    tag: function () {
+      this.tone(392, 0.28, 'sine', 0.08);
+      this.tone(523, 0.34, 'sine', 0.08, 0.12);
+      this.tone(659, 0.42, 'sine', 0.06, 0.24);
+    },
+    round: function () {
+      this.tone(523, 0.1, 'sine', 0.045);
+      this.tone(784, 0.18, 'sine', 0.035, 0.07);
+    },
+    hit: function (crit) {
+      this.tone(crit ? 140 : 190, 0.13, 'sawtooth', crit ? 0.12 : 0.07);
+      this.tone(crit ? 73 : 110, 0.18, 'triangle', crit ? 0.13 : 0.08, 0.02);
+      if (crit) this.tone(1046, 0.12, 'square', 0.045, 0.03);
+    },
+    heal: function () {
+      this.tone(659, 0.16, 'sine', 0.055);
+      this.tone(880, 0.22, 'sine', 0.04, 0.08);
+    },
+    win: function () {
+      this.tone(523, 0.22, 'sine', 0.08);
+      this.tone(659, 0.24, 'sine', 0.08, 0.13);
+      this.tone(784, 0.3, 'sine', 0.08, 0.26);
+      this.tone(1046, 0.6, 'sine', 0.06, 0.4);
+    },
+    lose: function () {
+      this.tone(392, 0.26, 'triangle', 0.06);
+      this.tone(330, 0.3, 'triangle', 0.06, 0.2);
+      this.tone(262, 0.5, 'sine', 0.05, 0.42);
+    },
+    draw: function () {
+      this.tone(440, 0.22, 'sine', 0.05);
+      this.tone(523, 0.28, 'sine', 0.05, 0.15);
+    }
+  };
+
+  function updateSoundButtons() {
+    $all('[aria-label="开关音效"]').forEach(function (button) {
+      button.classList.toggle('is-muted', !App.soundOn);
+      button.setAttribute('title', App.soundOn ? '关闭音效' : '开启音效');
+      const glyph = $('.sound-glyph', button);
+      if (glyph) glyph.textContent = App.soundOn ? '♪' : '∅';
+      else button.textContent = App.soundOn ? '♪' : '∅';
+    });
+    try {
+      localStorage.setItem('paperwar_sound', App.soundOn ? 'on' : 'off');
+    } catch (e) { /* 忽略本地存储限制 */ }
+  }
+
+  function toggleSound() {
+    App.soundOn = !App.soundOn;
+    if (App.soundOn) Sound.init();
+    updateSoundButtons();
+    if (App.soundOn) Sound.click();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 界面切换与遮罩                                                      */
+  /* ------------------------------------------------------------------ */
+
+  function goScreen(name) {
+    clearTimers();
+    closeOverlay();
+    $all('.screen').forEach(function (screen) {
+      screen.classList.toggle('is-active', screen.id === 'screen-' + name);
+    });
+    App.screen = name;
+    window.scrollTo(0, 0);
+  }
+
+  function showOverlay(html, className) {
+    closeOverlay();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'overlay-backdrop ' + (className || '');
+    backdrop.innerHTML = html;
+    $('#overlay-root').appendChild(backdrop);
+    activeOverlay = backdrop;
+    return backdrop;
+  }
+
+  function closeOverlay() {
+    const root = $('#overlay-root');
+    if (root) root.innerHTML = '';
+    activeOverlay = null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 首页 / 角色图鉴 / 选角                                              */
+  /* ------------------------------------------------------------------ */
+
+  function goHome() {
+    App.battle = null;
+    App.aiPicking = false;
+    App.mode = null;
+    App.ladderAwarded = false;
+    App.ladderResult = null;
+    goScreen('home');
+    Sound.click();
+  }
+
+  function goCharacters() {
+    goScreen('characters');
+    Sound.click();
+  }
+
+  function openModeSelect() {
+    App.mode = null;
+    App.battle = null;
+    App.ladderAwarded = false;
+    App.ladderResult = null;
+    renderModeScreen();
+    goScreen('mode');
+    Sound.click();
+  }
+
+  function renderModeScreen() {
+    const profile = Ladder.loadProfile();
+    App.ladderProfile = profile;
+    const rank = Ladder.rankLabel(profile);
+    const progress = Ladder.progress(profile);
+    const next = Ladder.nextWinPreview(profile);
+    const medal = $('#ladder-medal');
+    const rankEl = $('#mode-ladder-rank');
+    if (!rankEl) return;
+    rankEl.textContent = rank;
+    $('#mode-ladder-progress').textContent = progress.isGod ? '星数无上限' : progress.text;
+    $('#mode-ladder-fill').style.width = (progress.isGod ? 100 : progress.percent) + '%';
+    $('#mode-ladder-wins').textContent = profile.wins;
+    $('#mode-ladder-losses').textContent = profile.losses;
+    $('#mode-ladder-draws').textContent = profile.draws;
+    $('#mode-ladder-streak').textContent = profile.streak > 0 ? '连胜 ' + profile.streak : '连胜 0';
+    $('#mode-ladder-streak').classList.toggle('is-hot', profile.streak >= 2);
+    $('#mode-ladder-next').textContent = next.text;
+    if (medal) {
+      medal.textContent = progress.isGod ? '神' : Ladder.tierName(profile.tier).charAt(0);
+      medal.classList.toggle('is-god', progress.isGod);
+    }
+    const cast = $('#mode-cast');
+    if (cast) {
+      cast.innerHTML = '<span class="mode-cast-label">初始角色</span>' +
+        DATA.CHARACTERS.map(function (char) {
+          return '<span class="mode-cast-item" style="' + charStyle(char) + '">' +
+            '<span class="mode-cast-avatar"><img src="' + (char.avatar || char.portrait) + '" alt="' + char.name + ' 形象"' + (char.avatarFilter ? ' style="filter:' + char.avatarFilter + '"' : '') + '></span>' +
+            '<span>' + char.name + '</span>' +
+          '</span>';
+        }).join('');
+    }
+  }
+
+  function chooseMode(mode) {
+    if (mode !== 'normal' && mode !== 'ladder') return;
+    App.mode = mode;
+    App.ladderProfile = Ladder.loadProfile();
+    Sound.click();
+    openSelect();
+  }
+
+  function openLadderRules() {
+    const profile = App.ladderProfile || Ladder.loadProfile();
+    const preview = Ladder.nextWinPreview(profile);
+    const overlay = showOverlay(
+      '<div class="modal-card ladder-rule-card">' +
+        '<p class="eyebrow">LADDER RULES</p>' +
+        '<h3>天梯规则</h3>' +
+        '<div class="ladder-rule-scroll">' +
+          '<div class="ladder-rule-current"><span>当前段位</span><strong>' + Ladder.rankLabel(profile) + '</strong><small>' + preview.text + '</small></div>' +
+          '<div class="guide-step"><b>01</b><div><strong>段位结构</strong><p>1–10 阶：第 N 阶有 1–' + 'N×10 星；达到本阶最高星级后，再获胜一场即可晋级到下一阶 1 星。10 阶 100 星之后再获胜，进入「神阶」，神阶星数无上限。</p></div></div>' +
+          '<div class="guide-step"><b>02</b><div><strong>星级结算</strong><p>胜利 +3 星，失败 -2 星，平局 +1 星。平局不会清空连胜；失败会清空连胜。</p></div></div>' +
+          '<div class="guide-step"><b>03</b><div><strong>段位保护</strong><p>每阶 10 星之前失败不掉星。达到 10 星后失败才会扣星；不会因失败而降阶。</p></div></div>' +
+          '<div class="guide-step"><b>04</b><div><strong>连胜加成</strong><p>连胜 2–3 局：胜利额外 +1 星；连胜 4–9 局：额外 +3 星；连胜 10 局及以上：额外 +5 星。晋级场次的星级奖励会被晋级替代。</p></div></div>' +
+          '<div class="guide-step"><b>05</b><div><strong>晋级与上限</strong><p>达到本阶最高星级时，下一场胜利晋级；普通对局不计入天梯。投降按失败结算。</p></div></div>' +
+          '<p class="guide-note">天梯进度保存在本机浏览器中，清理浏览器数据会一并清除。</p>' +
+        '</div>' +
+        '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>知道了</span></button></div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) closeOverlay();
+    });
+  }
+
+  function renderHomeCast() {
+    const cast = $('#home-cast');
+    if (!cast) return;
+    cast.innerHTML = DATA.CHARACTERS.map(function (char) {
+      return '' +
+        '<button class="home-cast-card" type="button" data-action="go-characters" style="' + charStyle(char) + '">' +
+          '<span class="home-cast-portrait"><img src="' + (char.avatar || char.portrait) + '" alt="' + char.name + ' 形象" loading="lazy"' + (char.avatarFilter ? ' style="filter:' + char.avatarFilter + '"' : '') + '></span>' +
+          '<span class="home-cast-name">' + char.name + '</span>' +
+          '<span class="home-cast-alias">' + char.alias + '</span>' +
+        '</button>';
+    }).join('');
+  }
+
+  function renderCharacterGallery() {
+    const grid = $('#character-grid');
+    if (!grid) return;
+    grid.innerHTML = DATA.CHARACTERS.map(function (char, index) {
+      const stats = char.stats;
+      const skills = char.skills.map(function (skill) {
+        return '' +
+          '<div class="skill-detail skill-type-' + skill.type + '">' +
+            '<div class="skill-detail-head">' +
+              '<span class="skill-type-pill">' + skillTypeLabel(skill.type) + '</span>' +
+              '<strong>' + skill.name + '</strong>' +
+              '<span class="skill-point-cost"><b>' + skill.cost + '</b> 点</span>' +
+            '</div>' +
+            '<p>' + skill.descHtml + '</p>' +
+          '</div>';
+      }).join('');
+      return '' +
+        '<article class="character-card" style="' + charStyle(char) + '">' +
+          '<div class="char-card-glow"></div>' +
+          '<span class="char-watermark" aria-hidden="true">' + char.glyph + '</span>' +
+          '<img class="char-card-portrait" src="' + char.portrait + '" alt="' + char.name + ' 角色形象" loading="eager">' +
+          '<span class="char-art-label">角色形象</span>' +
+          '<div class="char-card-top">' +
+            '<div class="char-emblem"><span>' + char.glyph + '</span><i class="char-emblem-ring"></i></div>' +
+            '<div class="char-identity">' +
+              '<span class="char-index">NO.0' + (index + 1) + ' · ' + char.alias + '</span>' +
+              '<h3>' + char.name + '</h3>' +
+              '<p class="char-title">' + char.title + '</p>' +
+              '<span class="char-element">' + char.element + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<p class="char-quote">' + char.quote + '</p>' +
+          '<div class="char-stat-grid">' +
+            '<div><span>生命</span><strong>' + stats.hp + '</strong></div>' +
+            '<div><span>攻击</span><strong>' + stats.atk + '</strong></div>' +
+            '<div><span>暴击率</span><strong>' + stats.critRate + '%</strong></div>' +
+            '<div><span>暴击伤害</span><strong>' + stats.critDmg + '%</strong></div>' +
+          '</div>' +
+          '<div class="char-passive">' +
+            '<span class="passive-label">被动</span>' +
+            '<div><strong>' + char.passive.name + '</strong><p>' + char.passive.descHtml + '</p></div>' +
+          '</div>' +
+          '<div class="char-marks">' +
+            '<span class="passive-label">印记</span>' +
+            (char.marks || []).map(function (mark) {
+              return '<span class="char-mark-chip" style="--mark-color:' + mark.color + '" title="' +
+                stripHtml(mark.descHtml) + '"><i>' + mark.glyph + '</i>' + mark.name +
+                '<small>' + (mark.target === 'self' ? '自身' : '目标') + ' · 最多 ' + mark.max + '</small></span>';
+            }).join('') +
+          '</div>' +
+          '<div class="char-skills">' + skills + '</div>' +
+          '<div class="char-bottom"><span>' + char.difficulty + '</span><span>' + char.lore + '</span></div>' +
+        '</article>';
+    }).join('');
+  }
+
+  function renderSelectGrid() {
+    const grid = $('#select-grid');
+    if (!grid) return;
+    grid.innerHTML = DATA.CHARACTERS.map(function (char) {
+      return '' +
+        '<button class="select-card" type="button" data-char-id="' + char.id + '" style="' + charStyle(char) + '">' +
+          '<span class="select-card-index">' + char.alias + '</span>' +
+          '<span class="select-card-emblem">' +
+            '<img class="select-card-portrait" src="' + char.portrait + '" alt="' + char.name + ' 角色形象" loading="eager">' +
+            '<b class="select-card-glyph">' + char.glyph + '</b>' +
+          '</span>' +
+          '<span class="select-card-name">' + char.name + '</span>' +
+          '<span class="select-card-title">' + char.title + '</span>' +
+          '<span class="select-card-quote">' + char.quote + '</span>' +
+          '<span class="select-card-stats">' +
+            '<span>生命 <b>' + char.stats.hp + '</b></span>' +
+            '<span>攻击 <b>' + char.stats.atk + '</b></span>' +
+            '<span>暴击 <b>' + char.stats.critRate + '%</b></span>' +
+          '</span>' +
+          '<span class="select-card-skills">' + char.skills.map(function (skill) {
+            return '<i class="mini-skill mini-skill-' + skill.type + '">' + skill.name + '</i>';
+          }).join('') + '</span>' +
+          '<span class="select-card-check">✓</span>' +
+        '</button>';
+    }).join('');
+
+    $all('.select-card', grid).forEach(function (card) {
+      card.addEventListener('click', function () {
+        if (App.aiPicking) return;
+        selectCharacter(card.getAttribute('data-char-id'));
+      });
+      card.addEventListener('mouseenter', function () { Sound.hover(); });
+    });
+  }
+
+  function openSelect() {
+    if (App.mode !== 'ladder') App.mode = 'normal';
+    App.playerChar = null;
+    App.enemyChar = null;
+    App.routes = null;
+    App.playerDie = 0;
+    App.enemyDie = 0;
+    App.aiPicking = false;
+    App.ladderAwarded = false;
+    App.ladderResult = null;
+    renderSelectGrid();
+    updateSelectUI();
+    goScreen('select');
+    Sound.click();
+  }
+
+  function selectCharacter(charId) {
+    const char = DATA.getCharacter(charId);
+    if (!char) return;
+    App.playerChar = char;
+    $all('.select-card').forEach(function (card) {
+      card.classList.toggle('is-selected', card.getAttribute('data-char-id') === char.id);
+    });
+    updateSelectUI();
+    Sound.click();
+  }
+
+  function updateSelectUI() {
+    const playerAvatar = $('#select-player-avatar');
+    const playerName = $('#select-player-name');
+    const enemyAvatar = $('#select-enemy-avatar');
+    const enemyName = $('#select-enemy-name');
+    const confirm = $('#confirm-character');
+    const note = $('#select-note');
+    const modeLabelEl = $('#select-mode-label');
+    const modeIndicator = $('#select-mode-indicator');
+    if (modeLabelEl) {
+      modeLabelEl.textContent = App.mode === 'ladder'
+        ? '天梯赛 · ' + Ladder.rankLabel(Ladder.loadProfile())
+        : '普通对战';
+      modeIndicator.classList.toggle('is-ladder', App.mode === 'ladder');
+    }
+    if (App.playerChar) {
+      setAvatar(playerAvatar, App.playerChar);
+      playerName.textContent = App.playerChar.name;
+      playerAvatar.classList.add('is-filled');
+      note.textContent = '已选择「' + App.playerChar.name + '」。确认后，人机会从余下卡牌中锁定自己的角色。';
+      confirm.disabled = false;
+    } else {
+      playerAvatar.style.removeProperty('--accent');
+      playerAvatar.style.removeProperty('--accent-soft');
+      playerAvatar.style.removeProperty('--accent-deep');
+      playerAvatar.classList.remove('is-filled');
+      clearAvatar(playerAvatar);
+      playerName.textContent = '待选择';
+      note.textContent = '先选一位角色吧。骰子会决定你和人机各自踏上哪条路线。';
+      confirm.disabled = true;
+    }
+    if (App.enemyChar) {
+      setAvatar(enemyAvatar, App.enemyChar);
+      enemyName.textContent = App.enemyChar.name;
+      enemyAvatar.classList.add('is-filled');
+    } else {
+      enemyAvatar.classList.remove('is-filled');
+      clearAvatar(enemyAvatar);
+      enemyName.textContent = '等待中';
+    }
+  }
+
+  function confirmCharacter() {
+    if (!App.playerChar || App.aiPicking) return;
+    App.aiPicking = true;
+    Sound.click();
+    const candidate = DATA.CHARACTERS[randomIndex(DATA.CHARACTERS.length)];
+    const overlay = showOverlay(
+      '<div class="pick-panel">' +
+        '<p class="eyebrow">OPPONENT\'S CHOICE</p>' +
+        '<h3>人机正在挑选角色</h3>' +
+        '<div class="pick-avatar" id="pick-avatar"><span>?</span></div>' +
+        '<p class="pick-name" id="pick-name">……</p>' +
+        '<p class="pick-hint">命运的天平正在倾斜</p>' +
+      '</div>',
+      'pick-overlay'
+    );
+    const avatarEl = $('#pick-avatar', overlay);
+    const nameEl = $('#pick-name', overlay);
+    let ticks = 8;
+
+    function cycle() {
+      if (!App.aiPicking) return;
+      if (ticks > 0) {
+        const randomChar = DATA.CHARACTERS[randomIndex(DATA.CHARACTERS.length)];
+        setAvatar(avatarEl, randomChar);
+        nameEl.textContent = randomChar.name;
+        Sound.diceTick();
+        ticks -= 1;
+        later(cycle, 105);
+      } else {
+        setAvatar(avatarEl, candidate);
+        nameEl.textContent = candidate.name;
+        avatarEl.classList.add('is-settled');
+        overlay.classList.add('is-settled');
+        App.enemyChar = candidate;
+        updateSelectUI();
+        Sound.tag();
+        later(function () {
+          App.aiPicking = false;
+          prepareRoute();
+        }, 880);
+      }
+    }
+    cycle();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 六道签途 / 骰子                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function prepareRoute() {
+    App.routes = Core.generateRoutes(Math.random);
+    App.playerDie = 0;
+    App.enemyDie = 0;
+    setAvatar($('#route-player-avatar'), App.playerChar);
+    setAvatar($('#route-enemy-avatar'), App.enemyChar);
+    $('#route-player-name').textContent = App.playerChar.name;
+    $('#route-player-title').textContent = App.playerChar.title;
+    $('#route-enemy-name').textContent = App.enemyChar.name;
+    $('#route-enemy-title').textContent = App.enemyChar.title;
+    setDieValue($('#player-die'), 0);
+    setDieValue($('#enemy-die'), 0);
+    $('#player-dice-result').textContent = '?';
+    $('#enemy-dice-result').textContent = '?';
+    $('#player-dice-result').classList.remove('is-revealed');
+    $('#enemy-dice-result').classList.remove('is-revealed');
+    const roll = $('#roll-dice');
+    roll.disabled = false;
+    roll.classList.remove('is-rolling');
+    renderRouteBoard(false);
+    goScreen('route');
+    later(function () { $('#roll-dice').focus(); }, 250);
+  }
+
+  function renderRouteBoard(revealed) {
+    const board = $('#route-board');
+    if (!board || !App.routes) return;
+    const playerIndex = App.playerDie ? App.playerDie - 1 : -1;
+    const enemyIndex = App.enemyDie ? App.enemyDie - 1 : -1;
+    board.innerHTML = App.routes.map(function (route, index) {
+      const isPlayer = index === playerIndex;
+      const isEnemy = index === enemyIndex;
+      const show = revealed && (isPlayer || isEnemy);
+      const cells = route.map(function (value, cellIndex) {
+        if (!show) {
+          return '<span class="route-mini-cell is-hidden" style="animation-delay:' + (cellIndex * 12) + 'ms">·</span>';
+        }
+        return '<span class="route-mini-cell is-number" style="animation-delay:' + (cellIndex * 18) + 'ms">' + value + '</span>';
+      }).join('');
+      const badges = '' +
+        (isPlayer ? '<span class="route-badge badge-player">你</span>' : '') +
+        (isEnemy ? '<span class="route-badge badge-enemy">人机</span>' : '');
+      let status = '点数未揭示';
+      if (isPlayer && isEnemy) status = '双方共同选中';
+      else if (isPlayer) status = '你的路线';
+      else if (isEnemy) status = '人机路线';
+      const sum = show ? route.reduce(function (a, b) { return a + b; }, 0) : '—';
+      return '' +
+        '<article class="route-card' +
+          (isPlayer ? ' is-player-route' : '') +
+          (isEnemy ? ' is-enemy-route' : '') +
+          (show ? ' is-revealed' : '') +
+          '" data-route-index="' + index + '" style="--card-delay:' + (index * 55) + 'ms">' +
+          '<header class="route-card-head">' +
+            '<span class="route-number">' + DATA.ROUTE_NUMERALS[index] + '</span>' +
+            '<div class="route-name-wrap"><strong>' + DATA.ROUTE_NAMES[index] + '</strong><small>骰面 ' + (index + 1) + ' 对应路线</small></div>' +
+            '<div class="route-badges">' + badges + '</div>' +
+          '</header>' +
+          '<div class="route-mini-line">' + cells + '</div>' +
+          '<footer class="route-card-foot"><span>' + status + '</span><span>总点数 ' + sum + '</span></footer>' +
+        '</article>';
+    }).join('');
+  }
+
+  function setDieValue(die, value) {
+    if (!die) return;
+    const pips = $all('.die-face i', die);
+    const map = {
+      0: [],
+      1: [4],
+      2: [0, 8],
+      3: [0, 4, 8],
+      4: [0, 2, 6, 8],
+      5: [0, 2, 4, 6, 8],
+      6: [0, 2, 3, 5, 6, 8]
+    };
+    const active = map[value] || [];
+    pips.forEach(function (pip, index) {
+      pip.classList.toggle('is-on', active.indexOf(index) !== -1);
+    });
+    die.classList.toggle('is-idle', value === 0);
+  }
+
+  function rollDice() {
+    if (App.rolling || !App.routes) return;
+    App.rolling = true;
+    Sound.click();
+    const rollButton = $('#roll-dice');
+    rollButton.disabled = true;
+    rollButton.classList.add('is-rolling');
+    const playerDieEl = $('#player-die');
+    const enemyDieEl = $('#enemy-die');
+    playerDieEl.classList.add('is-rolling');
+    enemyDieEl.classList.add('is-rolling');
+    $('#player-dice-result').classList.remove('is-revealed');
+    $('#enemy-dice-result').classList.remove('is-revealed');
+    $('#player-dice-result').textContent = '…';
+    $('#enemy-dice-result').textContent = '…';
+
+    diceTimer = setInterval(function () {
+      setDieValue(playerDieEl, randomInt(1, 6));
+      setDieValue(enemyDieEl, randomInt(1, 6));
+      Sound.diceTick();
+    }, 72);
+
+    later(function () {
+      if (diceTimer) {
+        clearInterval(diceTimer);
+        diceTimer = null;
+      }
+      App.playerDie = Core.rollDice(Math.random);
+      App.enemyDie = Core.rollDice(Math.random);
+      setDieValue(playerDieEl, App.playerDie);
+      setDieValue(enemyDieEl, App.enemyDie);
+      playerDieEl.classList.remove('is-rolling');
+      enemyDieEl.classList.remove('is-rolling');
+      $('#player-dice-result').textContent = App.playerDie;
+      $('#enemy-dice-result').textContent = App.enemyDie;
+      $('#player-dice-result').classList.add('is-revealed');
+      $('#enemy-dice-result').classList.add('is-revealed');
+      renderRouteBoard(true);
+      App.rolling = false;
+      Sound.diceStop();
+      later(showRouteReveal, 420);
+    }, 1250);
+  }
+
+  function buildRevealRouteCells(route) {
+    return route.map(function (value, index) {
+      return '<span class="reveal-cell" style="animation-delay:' + (index * 26) + 'ms">' + value + '</span>';
+    }).join('');
+  }
+
+  function showRouteReveal() {
+    if (!App.playerChar || !App.enemyChar) return;
+    const playerRoute = App.routes[App.playerDie - 1];
+    const enemyRoute = App.routes[App.enemyDie - 1];
+    const overlay = showOverlay(
+      '<div class="reveal-panel">' +
+        '<header class="reveal-head">' +
+          '<p class="eyebrow">FATE HAS BEEN SEALED</p>' +
+          '<h2>命运已定</h2>' +
+          '<p>两条签途在骰子落下的瞬间显现，五秒后进入对局。</p>' +
+        '</header>' +
+        '<div class="reveal-duel">' +
+          '<div class="reveal-side reveal-player" style="' + charStyle(App.playerChar) + '">' +
+            '<div class="reveal-char">' +
+              '<div class="reveal-avatar">' + portraitImg(App.playerChar, 'reveal-portrait') + '<b>' + App.playerChar.glyph + '</b></div>' +
+              '<div><span class="reveal-side-label">你的角色</span><strong>' + App.playerChar.name + '</strong><small>骰面 ' + App.playerDie + ' · ' + DATA.ROUTE_NUMERALS[App.playerDie - 1] + ' · ' + DATA.ROUTE_NAMES[App.playerDie - 1] + '</small></div>' +
+            '</div>' +
+            '<div class="reveal-route"><div class="reveal-route-head"><span>路线点数</span><span>总点数 ' + playerRoute.reduce(function (a, b) { return a + b; }, 0) + '</span></div><div class="reveal-cells">' + buildRevealRouteCells(playerRoute) + '</div></div>' +
+          '</div>' +
+          '<div class="reveal-vs"><span>VS</span><i></i></div>' +
+          '<div class="reveal-side reveal-enemy" style="' + charStyle(App.enemyChar) + '">' +
+            '<div class="reveal-char">' +
+              '<div class="reveal-avatar">' + portraitImg(App.enemyChar, 'reveal-portrait') + '<b>' + App.enemyChar.glyph + '</b></div>' +
+              '<div><span class="reveal-side-label">人机角色</span><strong>' + App.enemyChar.name + '</strong><small>骰面 ' + App.enemyDie + ' · ' + DATA.ROUTE_NUMERALS[App.enemyDie - 1] + ' · ' + DATA.ROUTE_NAMES[App.enemyDie - 1] + '</small></div>' +
+            '</div>' +
+            '<div class="reveal-route"><div class="reveal-route-head"><span>路线点数</span><span>总点数 ' + enemyRoute.reduce(function (a, b) { return a + b; }, 0) + '</span></div><div class="reveal-cells">' + buildRevealRouteCells(enemyRoute) + '</div></div>' +
+          '</div>' +
+        '</div>' +
+        '<p class="reveal-note">进入对局后，人机的完整路线会隐藏；只会公开每回合用于判定先手的当前点数。</p>' +
+        '<div class="countdown"><span class="countdown-number" id="countdown-number">5</span><div><strong>秒后进入对局</strong><i class="countdown-bar"><b id="countdown-bar"></b></i></div></div>' +
+      '</div>',
+      'reveal-backdrop'
+    );
+    overlay.classList.add('is-revealing');
+    Sound.tag();
+    let remaining = 5;
+    const numberEl = $('#countdown-number', overlay);
+    const barEl = $('#countdown-bar', overlay);
+    if (barEl) barEl.style.width = '100%';
+    routeCountdownTimer = setInterval(function () {
+      remaining -= 1;
+      if (numberEl) {
+        numberEl.textContent = String(Math.max(remaining, 0));
+        numberEl.classList.remove('is-pulse');
+        void numberEl.offsetWidth;
+        numberEl.classList.add('is-pulse');
+      }
+      if (barEl) barEl.style.width = (Math.max(remaining, 0) / 5 * 100) + '%';
+      if (remaining <= 0) {
+        clearInterval(routeCountdownTimer);
+        routeCountdownTimer = null;
+        closeOverlay();
+        startBattle();
+      }
+    }, 1000);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 对局：初始化与渲染                                                  */
+  /* ------------------------------------------------------------------ */
+
+  function startBattle() {
+    clearTimers();
+    closeOverlay();
+    const playerRoute = App.routes[App.playerDie - 1];
+    const enemyRoute = App.routes[App.enemyDie - 1];
+    App.tag = Core.drawTag(Math.random);
+    App.battle = Core.createBattle({
+      playerChar: App.playerChar,
+      enemyChar: App.enemyChar,
+      playerRoute: playerRoute,
+      enemyRoute: enemyRoute,
+      tag: App.tag
+    });
+    App.inputLocked = true;
+    App.botScheduled = false;
+    App.autoEndScheduled = false;
+    App.ladderAwarded = false;
+    App.ladderResult = null;
+    goScreen('battle');
+    setupBattleScreen();
+    playBattleIntro();
+  }
+
+  function setupBattleScreen() {
+    const battle = App.battle;
+    if (!battle) return;
+    const screen = $('#screen-battle');
+    screen.style.setProperty('--player-accent', battle.player.color);
+    screen.style.setProperty('--player-accent-soft', battle.player.char.colorSoft);
+    screen.style.setProperty('--enemy-accent', battle.enemy.color);
+    screen.style.setProperty('--enemy-accent-soft', battle.enemy.char.colorSoft);
+
+    setAvatar($('#battle-player-avatar'), battle.player.char);
+    setAvatar($('#battle-enemy-avatar'), battle.enemy.char);
+    setStageArt('#stage-art-player', battle.player.char);
+    setStageArt('#stage-art-enemy', battle.enemy.char);
+    $('#battle-player-name').textContent = battle.player.name;
+    $('#battle-enemy-name').textContent = battle.enemy.name;
+    $('#battle-player-title').textContent = battle.player.char.title;
+    $('#battle-enemy-title').textContent = battle.enemy.char.title;
+
+    $('#player-passive-chip').textContent = battle.player.char.passive.name;
+    $('#player-passive-chip').title = stripHtml(battle.player.char.passive.descHtml);
+    $('#enemy-passive-chip').textContent = battle.enemy.char.passive.name;
+    $('#enemy-passive-chip').title = stripHtml(battle.enemy.char.passive.descHtml);
+
+    const modeBadge = $('#battle-mode-badge');
+    if (modeBadge) {
+      modeBadge.textContent = App.mode === 'ladder' ? '天梯' : '普通';
+      modeBadge.classList.toggle('is-ladder', App.mode === 'ladder');
+      if (App.mode === 'ladder') {
+        modeBadge.title = '天梯赛 · ' + Ladder.rankLabel(Ladder.loadProfile());
+      } else {
+        modeBadge.title = '普通对战 · 不计天梯段位';
+      }
+    }
+
+    setTagDisplay();
+    $('#surrender-button').disabled = false;
+    $('#end-turn-button').disabled = true;
+    $('#battle-log').innerHTML = '';
+    updateBattleLog();
+    updateBattleUI();
+  }
+
+  function setTagDisplay() {
+    const tag = App.battle ? App.battle.tag : null;
+    if (!tag) return;
+    const banner = $('#battle-tag-banner');
+    banner.className = 'battle-tag-banner tone-' + tag.tone;
+    $('#tag-banner-seal').textContent = tag.name;
+    $('#tag-banner-name').textContent = tag.name + '签';
+    $('#tag-banner-effect').innerHTML = tag.effectHtml;
+    const detail = $('#tag-detail-card');
+    detail.className = 'tag-detail-card tone-' + tag.tone;
+    $('#tag-detail-name').textContent = tag.name + '签';
+    $('#tag-detail-effect').innerHTML = tag.effectHtml;
+    const inline = $('#route-tag-inline');
+    inline.textContent = tag.name + ' · ' + tag.short;
+    inline.className = 'route-tag-inline tone-text-' + tag.tone;
+  }
+
+  function playBattleIntro() {
+    const battle = App.battle;
+    const overlay = showOverlay(
+      '<div class="duel-intro">' +
+        '<div class="intro-fighter intro-player" style="' + charStyle(battle.player.char) + '">' +
+          '<div class="intro-orbit">' + portraitImg(battle.player.char, 'intro-portrait') + '<span class="intro-glyph">' + battle.player.glyph + '</span></div>' +
+          '<span class="intro-label">你</span>' +
+          '<strong>' + battle.player.name + '</strong>' +
+          '<small>' + battle.player.char.title + '</small>' +
+        '</div>' +
+        '<div class="intro-center"><span class="intro-vs">VS</span><p>第 1 / 25 回合</p><em>签途对弈</em></div>' +
+        '<div class="intro-fighter intro-enemy" style="' + charStyle(battle.enemy.char) + '">' +
+          '<div class="intro-orbit">' + portraitImg(battle.enemy.char, 'intro-portrait') + '<span class="intro-glyph">' + battle.enemy.glyph + '</span></div>' +
+          '<span class="intro-label">人机</span>' +
+          '<strong>' + battle.enemy.name + '</strong>' +
+          '<small>' + battle.enemy.char.title + '</small>' +
+        '</div>' +
+        '<p class="intro-caption">六道签华 · 一局定签途</p>' +
+      '</div>',
+      'duel-intro-backdrop'
+    );
+    overlay.classList.add('is-intro');
+    Sound.round();
+    later(function () {
+      showTagReveal();
+    }, 980);
+  }
+
+  function showTagReveal() {
+    const tag = App.tag;
+    if (!tag || !App.battle) return;
+    const overlay = showOverlay(
+      '<div class="tag-reveal-wrap tone-' + tag.tone + '">' +
+        '<div class="tag-reveal-glow"></div>' +
+        '<div class="tag-scroll">' +
+          '<span class="tag-scroll-top">开局抽签 · 只对你生效</span>' +
+          '<div class="tag-seal"><span>' + tag.name + '</span><i></i></div>' +
+          '<h2>' + tag.name + '签</h2>' +
+          '<p class="tag-effect">' + tag.effectHtml + '</p>' +
+          '<p class="tag-flavor">' + tag.flavor + '</p>' +
+          '<span class="tag-persist">效果持续整局</span>' +
+        '</div>' +
+      '</div>',
+      'tag-reveal-backdrop'
+    );
+    overlay.classList.add('is-flipping');
+    Sound.tag();
+    later(function () {
+      if (!App.battle) return;
+      closeOverlay();
+      Core.startNextRound(App.battle);
+      updateBattleUI();
+      animateRoundEnter();
+      App.inputLocked = false;
+      later(handleTurnState, 700);
+    }, 2250);
+  }
+
+  function animateRoundEnter() {
+    const arena = $('#battle-arena');
+    if (!arena) return;
+    arena.classList.remove('is-round-enter');
+    void arena.offsetWidth;
+    arena.classList.add('is-round-enter');
+    Sound.round();
+  }
+
+  function updateBattleUI() {
+    const battle = App.battle;
+    if (!battle) return;
+    const round = battle.round;
+
+    $('#battle-round-number').textContent = round ? round.number : '1';
+    updateHp('player');
+    updateHp('enemy');
+
+    const playerPoints = Core.getPointInfo(battle, 'player');
+    const enemyPoints = Core.getPointInfo(battle, 'enemy');
+    $('#player-action-points').textContent = round ? playerPoints.total : '?';
+    $('#enemy-action-points').textContent = round ? enemyPoints.total : '?';
+    if (round) {
+      let playerNote = '基础 ' + playerPoints.base;
+      if (playerPoints.inherit > 0) playerNote += ' · 继承 ' + playerPoints.inherit;
+      $('#player-points-note').textContent = playerNote;
+      $('#player-points-note').title = '本回合格子点数 + 签运加成：' +
+        (round.playerCellPoints != null ? round.playerCellPoints : round.playerInitial) +
+        '；继承点会在基础点耗尽后使用。';
+      let enemyNote = '基础 ' + enemyPoints.base;
+      if (enemyPoints.inherit > 0) enemyNote += ' · 继承 ' + enemyPoints.inherit;
+      $('#enemy-points-note').textContent = enemyNote + ' · 路线隐藏';
+    } else {
+      $('#player-points-note').textContent = '本回合可用';
+      $('#enemy-points-note').textContent = '隐藏路线';
+    }
+
+    $('#round-player-point').textContent = round ? round.playerPoints : '?';
+    $('#round-enemy-point').textContent = round ? round.enemyPoints : '?';
+    if (round) {
+      const pCarry = round.playerCarry ? ' · 继承 +' + round.playerCarry : '';
+      const eCarry = round.enemyCarry ? ' · 继承 +' + round.enemyCarry : '';
+      $('#round-player-initial').textContent = '基础 ' + round.playerCellPoints + pCarry;
+      $('#round-enemy-initial').textContent = '基础 ' + round.enemyCellPoints + eCarry;
+    } else {
+      $('#round-player-initial').textContent = '初始 —';
+      $('#round-enemy-initial').textContent = '初始 —';
+    }
+    $('#round-first-mark').textContent = round ? (round.first === 'player' ? '你先手' : '对手先手') : '先手';
+    $('#initiative-text').textContent = round
+      ? (round.tie ? '点数相同 · 硬币决定先手' : '初始点数高者先手')
+      : '等待开局';
+
+    const prompt = $('#turn-prompt-text');
+    const battlePrompt = $('#turn-prompt');
+    battlePrompt.classList.remove('is-player', 'is-enemy');
+    if (battle.phase === 'finished') {
+      prompt.textContent = '对局结束';
+    } else if (battle.phase === 'player') {
+      prompt.textContent = '轮到你行动';
+      battlePrompt.classList.add('is-player');
+    } else if (battle.phase === 'enemy') {
+      prompt.textContent = '人机正在行动…';
+      battlePrompt.classList.add('is-enemy');
+    } else {
+      prompt.textContent = '准备中…';
+    }
+
+    $('#battle-arena').classList.toggle('is-player-turn', battle.phase === 'player');
+    $('#battle-arena').classList.toggle('is-enemy-turn', battle.phase === 'enemy');
+    $('#player-combatant').classList.toggle('is-turn', battle.phase === 'player');
+    $('#enemy-combatant').classList.toggle('is-turn', battle.phase === 'enemy');
+
+    updateStats('player');
+    updateStats('enemy');
+    updatePassiveStates();
+    updateMarkChips();
+    updateChaosUI();
+    updateDuelStage();
+    renderPlayerRoute();
+    renderSkillBar();
+    updateBattleLog();
+    updateTurnOrder();
+    updateHint();
+
+    $('#end-turn-button').disabled = battle.phase !== 'player' || App.inputLocked;
+    $('#surrender-button').disabled = battle.phase === 'finished';
+    $('#player-route-cells').classList.toggle('is-locked', battle.phase === 'enemy' || battle.phase === 'finished');
+  }
+
+  function updateHp(side) {
+    const battle = App.battle;
+    if (!battle) return;
+    const fighter = side === 'player' ? battle.player : battle.enemy;
+    const fill = $('#' + side + '-hp-fill');
+    const text = $('#' + side + '-hp-text');
+    const ratio = Math.max(0, Math.min(1, fighter.hp / fighter.maxHp));
+    if (fill) {
+      fill.style.width = (ratio * 100).toFixed(2) + '%';
+      fill.classList.toggle('is-low', ratio <= 0.25);
+    }
+    if (text) text.textContent = fighter.hp + ' / ' + fighter.maxHp;
+  }
+
+  function updateDuelStage() {
+    const battle = App.battle;
+    const stage = $('#duel-stage');
+    if (!battle || !stage) return;
+    const sigil = $('#stage-sigil');
+    const kicker = $('#stage-kicker');
+    const line = $('#stage-line');
+    const last = $('#stage-last');
+    stage.classList.remove('is-player', 'is-enemy', 'is-finished');
+    if (battle.phase === 'player') {
+      stage.classList.add('is-player');
+      sigil.textContent = battle.player.glyph;
+      kicker.textContent = 'YOUR TURN';
+      line.textContent = '轮到你行动 · 行动点 ' + battle.pools.player;
+    } else if (battle.phase === 'enemy') {
+      stage.classList.add('is-enemy');
+      sigil.textContent = battle.enemy.glyph;
+      kicker.textContent = 'OPPONENT TURN';
+      line.textContent = '人机正在行动';
+    } else if (battle.phase === 'finished') {
+      stage.classList.add('is-finished');
+      sigil.textContent = '终';
+      kicker.textContent = 'BATTLE OVER';
+      line.textContent = battle.winner === 'player' ? '胜负已定 · 你赢了' : battle.winner === 'draw' ? '二十五格走尽 · 平局' : '胜负已定';
+    } else {
+      sigil.textContent = '弈';
+      kicker.textContent = 'INK DUEL';
+      line.textContent = '等待开局';
+    }
+    const lastLog = battle.logs.length ? battle.logs[battle.logs.length - 1].text : '命运落笔之前，先看清手中的点数。';
+    last.textContent = lastLog;
+  }
+
+  function updateStats(side) {
+    const battle = App.battle;
+    const fighter = side === 'player' ? battle.player : battle.enemy;
+    const baseAtk = fighter.char.stats.atk;
+    let attack = baseAtk * (1 + Core.getEffectStat(battle, side, 'atkPct'));
+    let boosted = Core.getEffectStat(battle, side, 'atkPct') !== 0;
+    const passive = fighter.char.passive;
+    if (passive && passive.type === 'lowHpAtk' && fighter.hp / fighter.maxHp < passive.threshold) {
+      const bonus = typeof passive.bonus === 'number' ? passive.bonus : (passive.value || 0);
+      attack = attack * (1 + bonus);
+      boosted = true;
+    }
+    attack = Math.round(attack);
+    let critRate = fighter.char.stats.critRate + Core.getEffectStat(battle, side, 'critRate');
+    critRate = Math.max(0, Math.min(100, Math.round(critRate)));
+    let critDmg = fighter.char.stats.critDmg + Core.getEffectStat(battle, side, 'critDmg');
+    critDmg = Math.max(0, Math.round(critDmg));
+    const html = '' +
+      '<span><em>攻击</em><b class="' + (boosted ? 'is-boosted' : '') + '">' + attack + '</b></span>' +
+      '<span><em>暴击率</em><b class="' + (critRate !== fighter.char.stats.critRate ? 'is-boosted' : '') + '">' + critRate + '%</b></span>' +
+      '<span><em>暴击伤害</em><b class="' + (critDmg !== fighter.char.stats.critDmg ? 'is-boosted' : '') + '">' + critDmg + '%</b></span>' +
+      '<span><em>被动</em><b class="stat-passive">' + passive.name + '</b></span>';
+    const target = $('#' + side + '-stats');
+    if (target) target.innerHTML = html;
+  }
+
+  function updatePassiveStates() {
+    const battle = App.battle;
+    if (!battle) return;
+    const playerPassive = $('#player-passive-chip');
+    const enemyPassive = $('#enemy-passive-chip');
+    const pActive = isPassiveActive(battle.player);
+    const eActive = isPassiveActive(battle.enemy);
+    playerPassive.classList.toggle('is-active', pActive);
+    enemyPassive.classList.toggle('is-active', eActive);
+    playerPassive.title = passiveTitle(battle.player);
+    enemyPassive.title = passiveTitle(battle.enemy);
+  }
+
+  function updateMarkChips() {
+    const battle = App.battle;
+    if (!battle) return;
+    [['player', battle.player], ['enemy', battle.enemy]].forEach(function (entry) {
+      const dock = $('#' + entry[0] + '-mark-row');
+      if (!dock) return;
+      const fighter = entry[1];
+      const chips = [];
+      Object.keys(fighter.marks || {}).forEach(function (markId) {
+        const count = fighter.marks[markId] || 0;
+        if (count <= 0) return;
+        const def = Core.findMarkDef(markId);
+        if (!def) return;
+        chips.push(
+          '<span class="mark-chip is-lit" style="--mark-color:' + def.color + '" title="' +
+            stripHtml(def.descHtml) + '">' +
+            '<i>' + def.glyph + '</i>' + def.name + ' ×' + count +
+          '</span>'
+        );
+      });
+      dock.innerHTML = chips.join('');
+      dock.hidden = chips.length === 0;
+    });
+  }
+
+  function updateChaosUI() {
+    const battle = App.battle;
+    if (!battle) return;
+    const threshold = Core.CHAOS_THRESHOLD || 12;
+    const currentRound = battle.round ? battle.round.number : 1;
+    [['player', battle.player], ['enemy', battle.enemy]].forEach(function (entry) {
+      const side = entry[0];
+      const value = battle.chaos[side] || 0;
+      const effects = Core.getActiveEffects(battle, side);
+      const shield = Core.getShield(battle, side);
+      const badge = $('#' + side + '-chaos-badge');
+      const valueEl = $('#' + side + '-chaos-value');
+      const fill = $('#' + side + '-chaos-fill');
+      const chips = $('#' + side + '-effect-chips');
+      const shieldEl = $('#' + side + '-shield-chip');
+      if (valueEl) valueEl.textContent = value;
+      if (fill) fill.style.width = clampPercent(value / threshold) + '%';
+      if (badge) {
+        badge.classList.toggle('is-charged', value >= threshold * 0.75);
+        badge.title = '混沌 ' + value + ' / ' + threshold + ' · 点击查看当前效果';
+      }
+      if (shieldEl) {
+        shieldEl.hidden = shield <= 0;
+        shieldEl.textContent = '盾 ' + shield;
+      }
+      if (!chips) return;
+      const shown = effects.slice(0, 4).map(function (effect) {
+        const remaining = effect.expiresAt != null
+          ? '剩 ' + Math.max(1, effect.expiresAt - currentRound + 1) + ' 回合'
+          : '下一次技能';
+        return '<span class="chaos-effect-chip is-' + effect.kind + '" title="' +
+          stripHtml(effect.descHtml) + '（' + remaining + '）">' +
+          '<i>' + effect.glyph + '</i>' + effect.name +
+        '</span>';
+      });
+      if (effects.length > 4) {
+        shown.push('<span class="chaos-effect-chip is-more">+' + (effects.length - 4) + '</span>');
+      }
+      chips.innerHTML = shown.join('');
+    });
+  }
+
+  function clampPercent(value) {
+    return Math.max(0, Math.min(100, value * 100)).toFixed(1);
+  }
+
+  function openChaosPanel(side) {
+    const battle = App.battle;
+    if (!battle) return;
+    const fighter = side === 'player' ? battle.player : battle.enemy;
+    const effects = Core.getActiveEffects(battle, side);
+    const shield = Core.getShield(battle, side);
+    const threshold = Core.CHAOS_THRESHOLD || 12;
+    const currentRound = battle.round ? battle.round.number : 1;
+    const list = effects.length
+      ? effects.map(function (effect) {
+          const remaining = effect.expiresAt != null
+            ? '剩余 ' + Math.max(1, effect.expiresAt - currentRound + 1) + ' 回合'
+            : '下一次技能';
+          return '<div class="chaos-detail-row is-' + effect.kind + '">' +
+            '<span class="chaos-detail-glyph">' + effect.glyph + '</span>' +
+            '<div><strong>' + effect.name + '<em>' + (effect.kind === 'buff' ? '增益' : '减益') + '</em></strong>' +
+            '<p>' + effect.descHtml + '</p><small>' + remaining + '</small></div>' +
+          '</div>';
+        }).join('')
+      : '<p class="chaos-detail-empty">当前没有生效中的混沌效果。</p>';
+    const shieldHtml = shield > 0
+      ? '<p class="chaos-detail-shield">护盾：<b>' + shield + '</b> 点（优先抵挡伤害）</p>'
+      : '';
+    showOverlay(
+      '<div class="modal-card chaos-detail-card">' +
+        '<p class="eyebrow">CHAOS · ' + (side === 'player' ? 'YOU' : 'OPPONENT') + '</p>' +
+        '<h3>' + fighter.name + ' · 混沌</h3>' +
+        '<div class="chaos-detail-head"><b>' + (battle.chaos[side] || 0) + '</b><span>/ ' + threshold + '</span>' +
+          '<small>每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个只作用于自己的效果</small></div>' +
+        shieldHtml +
+        '<div class="chaos-detail-list">' + list + '</div>' +
+        '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
+      '</div>',
+      'modal-backdrop chaos-backdrop'
+    );
+  }
+
+  function isPassiveActive(fighter) {
+    const passive = fighter.char.passive;
+    if (!passive) return false;
+    if (passive.type === 'lowHpAtk') return fighter.hp / fighter.maxHp < passive.threshold;
+    if (passive.type === 'firstCrit') return !fighter.firstAttackUsed;
+    if (passive.type === 'lifesteal') return true;
+    if (passive.type === 'timeEye') return true;
+    if (passive.type === 'emberMark') return true;
+    return false;
+  }
+
+  function passiveTitle(fighter) {
+    const passive = fighter.char.passive;
+    if (!passive) return '';
+    if (passive.type === 'lowHpAtk' && isPassiveActive(fighter)) {
+      const bonus = typeof passive.bonus === 'number' ? passive.bonus : (passive.value || 0);
+      return passive.name + '：已触发，攻击力提高 ' + Math.round(bonus * 100) + '%';
+    }
+    if (passive.type === 'firstCrit') return passive.name + (fighter.firstAttackUsed ? '：本场已消耗' : '：首击暴击待发');
+    return passive.name + '：' + stripHtml(passive.descHtml);
+  }
+
+  function renderPlayerRoute() {
+    const battle = App.battle;
+    if (!battle) return;
+    const route = battle.player.route;
+    const tag = battle.tag;
+    const current = battle.roundIndex;
+    const cells = route.map(function (initial, index) {
+      const final = Core.effectiveCellPoints(initial, tag);
+      const isCurrent = index === current && battle.phase !== 'finished' ? true : index === current;
+      const stateClass = index < current ? 'is-passed' : isCurrent ? 'is-current' : 'is-future';
+      const changed = final !== initial;
+      return '' +
+        '<div class="route-cell ' + stateClass + '" data-cell="' + (index + 1) + '" title="第 ' + (index + 1) + ' 格 · 初始 ' + initial + (changed ? ' · 签运后 ' + final : '') + '">' +
+          '<span class="cell-index">' + (index + 1) + '</span>' +
+          '<span class="cell-base">' + initial + '</span>' +
+          (changed ? '<span class="cell-final">' + final + '</span>' : '') +
+          (index === current ? '<span class="cell-cursor"></span>' : '') +
+        '</div>';
+    }).join('');
+    $('#player-route-cells').innerHTML = cells;
+    const progressCell = Math.max(1, Math.min(25, battle.roundIndex + 1));
+    $('#route-progress-text').textContent = (battle.roundIndex < 0 ? 0 : progressCell) + ' / 25';
+  }
+
+  function renderSkillBar() {
+    const battle = App.battle;
+    if (!battle) return;
+    const skills = battle.player.char.skills;
+    const html = skills.map(function (skill) {
+      const availability = Core.getSkillAvailability(battle, 'player', skill);
+      const disabled = !availability.ok || App.inputLocked;
+      const cost = availability.cost || skill.cost;
+      const useCount = availability.useCount || 0;
+      let lockText = availability.text;
+      if (availability.ok && App.inputLocked) lockText = '结算中';
+      const costExtra = useCount > 0
+        ? '<em class="skill-cost-up">+' + useCount + '</em>'
+        : '';
+      const escalation = useCount > 0
+        ? '<span class="skill-escalation">第 ' + (useCount + 1) + ' 次 · +' + useCount + '</span>'
+        : '';
+      return '' +
+        '<button class="skill-button skill-type-' + skill.type +
+          (disabled ? ' is-disabled' : '') +
+          (useCount > 0 ? ' is-escalated' : '') +
+          '" type="button" data-skill-id="' + skill.id + '"' + (disabled ? ' disabled' : '') +
+          ' title="' + skill.name + ' · 本次消耗 ' + cost + ' 点' +
+            (useCount > 0 ? '（基础 ' + skill.cost + ' 点，本回合第 ' + (useCount + 1) + ' 次使用 +' + useCount + '）' : '') + '">' +
+          '<span class="skill-button-top"><span class="skill-kind">' + skillTypeLabel(skill.type) + '</span>' +
+            '<span class="skill-cost"><b>' + cost + '</b><small>点</small>' + costExtra + '</span></span>' +
+          '<strong class="skill-name">' + skill.name + '</strong>' +
+          '<span class="skill-brief">' + skill.brief + '</span>' +
+          escalation +
+          (!availability.ok ? '<span class="skill-lock">' + lockText + '</span>' : '') +
+        '</button>';
+    }).join('');
+    $('#skill-bar').innerHTML = html;
+    const endSmall = $('#end-turn-button small');
+    if (endSmall) {
+      endSmall.textContent = battle.phase === 'player' && battle.pools.player > 0
+        ? '基础点最多保留 2 点 · 继承点延续'
+        : '将行动权交给对手';
+    }
+    const target = $('#battle-hint-text');
+    if (battle.phase === 'player') {
+      target.textContent = '行动点 ' + battle.pools.player +
+        '：先消耗基础点；基础点未用最多继承 2 点，继承点单独延续；重复使用同一技能费用递增。';
+    } else if (battle.phase === 'enemy') {
+      target.textContent = '人机正在根据当前点数规划招式组合。';
+    } else {
+      target.textContent = '对局已经结束。';
+    }
+  }
+
+  function updateBattleLog() {
+    const battle = App.battle;
+    if (!battle) return;
+    const log = $('#battle-log');
+    const entries = battle.logs.slice(-8);
+    log.innerHTML = entries.map(function (entry) {
+      return '<div class="log-line tone-' + entry.tone + '"><span class="log-dot"></span><p>' + entry.text + '</p></div>';
+    }).join('');
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function updateTurnOrder() {
+    const battle = App.battle;
+    if (!battle || !battle.round) {
+      $('#turn-order-text').textContent = '等待开局';
+      return;
+    }
+    const round = battle.round;
+    const firstText = round.first === 'player' ? '你先手' : '人机先手';
+    let playerState = battle.acted.player ? '你已结束行动' : (battle.phase === 'player' ? '你行动中' : '你待行动');
+    let enemyState = battle.acted.enemy ? '人机已结束行动' : (battle.phase === 'enemy' ? '人机行动中' : '人机待行动');
+    $('#turn-order-text').textContent = firstText + ' · ' + playerState + ' / ' + enemyState;
+  }
+
+  function updateHint() {
+    const battle = App.battle;
+    if (!battle) return;
+    const hint = $('#battle-hint-text');
+    if (!hint) return;
+    if (battle.phase === 'finished') {
+      hint.textContent = '对局结束。';
+    } else if (battle.phase === 'enemy') {
+      hint.textContent = '人机正在根据当前点数规划招式组合。';
+    } else if (battle.phase === 'player') {
+      const usable = Core.getAvailableSkills(battle, 'player');
+      const chaos = battle.chaos.player || 0;
+      const threshold = Core.CHAOS_THRESHOLD || 12;
+      if (!usable.length) {
+        hint.textContent = '没有可发动的招式，本回合将自动结束；基础点最多继承 2 点，继承点继续保留。';
+      } else {
+        hint.textContent = '行动点 ' + battle.pools.player + '；混沌 ' + chaos + ' / ' + threshold +
+          '（每消耗 1 点 +1）；同技能重复使用费用递增。';
+      }
+    } else {
+      hint.textContent = '准备中…';
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 对局：玩家行动 / 敌方 AI / 回合流转                                  */
+  /* ------------------------------------------------------------------ */
+
+  function onSkillClick(skillId) {
+    const battle = App.battle;
+    if (!battle || App.inputLocked || battle.phase !== 'player') return;
+    const skill = battle.player.char.skills.find(function (item) { return item.id === skillId; });
+    if (!skill) return;
+    const event = Core.performAction(battle, 'player', skillId);
+    if (!event) {
+      showToast('当前无法发动这个招式。', 'warn');
+      return;
+    }
+    App.inputLocked = true;
+    Sound.click();
+    updateBattleUI();
+    playActionAnimation(event);
+    if (event.finished) {
+      later(function () {
+        App.inputLocked = false;
+        showResult();
+      }, 1100);
+      return;
+    }
+    later(function () {
+      App.inputLocked = false;
+      updateBattleUI();
+      maybeAutoEndTurn();
+    }, 760);
+  }
+
+  function maybeAutoEndTurn() {
+    const battle = App.battle;
+    if (!battle || battle.phase !== 'player' || battle.phase === 'finished') return;
+    if (App.autoEndScheduled) return;
+    if (Core.getAvailableSkills(battle, 'player').length > 0) return;
+    App.autoEndScheduled = true;
+    updateHint();
+    later(function () {
+      App.autoEndScheduled = false;
+      if (!App.battle || App.battle.phase !== 'player' || App.battle.phase === 'finished') return;
+      if (Core.getAvailableSkills(App.battle, 'player').length === 0) {
+        endPlayerTurn(true);
+      }
+    }, 1250);
+  }
+
+  function endPlayerTurn(auto) {
+    const battle = App.battle;
+    if (!battle || battle.phase !== 'player') return;
+    if (App.inputLocked && !auto) return;
+    App.inputLocked = true;
+    App.autoEndScheduled = false;
+    const event = Core.endTurn(battle, 'player');
+    updateBattleUI();
+    Sound.click();
+    if (!event) {
+      App.inputLocked = false;
+      return;
+    }
+    if (event.type === 'finished') {
+      later(showResult, 600);
+      return;
+    }
+    if (event.type === 'newRound') {
+      animateRoundEnter();
+      later(function () {
+        App.inputLocked = false;
+        handleTurnState();
+      }, 900);
+    } else {
+      App.inputLocked = false;
+      if (battle.phase === 'enemy') {
+        later(handleTurnState, 650);
+      } else {
+        handleTurnState();
+      }
+    }
+  }
+
+  function handleTurnState() {
+    const battle = App.battle;
+    if (!battle || battle.phase === 'finished') {
+      if (battle && battle.result) showResult();
+      return;
+    }
+    App.inputLocked = battle.phase === 'enemy';
+    updateBattleUI();
+    if (battle.phase === 'enemy') {
+      scheduleEnemyTurn(700);
+    } else if (battle.phase === 'player') {
+      if (Core.getAvailableSkills(battle, 'player').length === 0) {
+        maybeAutoEndTurn();
+      }
+    }
+  }
+
+  function scheduleEnemyTurn(delay) {
+    if (App.botScheduled) return;
+    const battle = App.battle;
+    if (!battle || battle.phase !== 'enemy') return;
+    App.botScheduled = true;
+    later(function () {
+      App.botScheduled = false;
+      const current = App.battle;
+      if (!current || current.phase !== 'enemy') return;
+      const skill = Core.chooseAiSkill(current);
+      if (!skill) {
+        finishEnemyTurn();
+        return;
+      }
+      const event = Core.performAction(current, 'enemy', skill.id);
+      if (!event) {
+        finishEnemyTurn();
+        return;
+      }
+      updateBattleUI();
+      playActionAnimation(event);
+      if (event.finished) {
+        later(showResult, 1150);
+        return;
+      }
+      const remaining = Core.getAvailableSkills(current, 'enemy');
+      if (remaining.length === 0) {
+        later(finishEnemyTurn, 900);
+      } else {
+        later(function () { scheduleEnemyTurn(0); }, 900);
+      }
+    }, delay || 0);
+  }
+
+  function finishEnemyTurn() {
+    const battle = App.battle;
+    if (!battle || battle.phase !== 'enemy') return;
+    const event = Core.endTurn(battle, 'enemy');
+    updateBattleUI();
+    if (!event) return;
+    if (event.type === 'finished') {
+      later(showResult, 650);
+      return;
+    }
+    if (event.type === 'newRound') {
+      animateRoundEnter();
+      later(handleTurnState, 900);
+    } else {
+      handleTurnState();
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 特效与动画                                                          */
+  /* ------------------------------------------------------------------ */
+
+  function playActionAnimation(event) {
+    const battle = App.battle;
+    if (!battle) return;
+    const attackerPanel = event.side === 'player' ? $('#player-combatant') : $('#enemy-combatant');
+    const targetPanel = event.side === 'player' ? $('#enemy-combatant') : $('#player-combatant');
+    const targetSide = event.side === 'player' ? 'enemy' : 'player';
+    attackerPanel.classList.remove('is-attacking');
+    void attackerPanel.offsetWidth;
+    attackerPanel.classList.add('is-attacking');
+    targetPanel.classList.remove('is-hit');
+    void targetPanel.offsetWidth;
+    targetPanel.classList.add('is-hit');
+    const arena = $('#battle-arena');
+    arena.classList.remove('fx-vampire', 'fx-naruto', 'fx-shadow', 'fx-wanqing', 'fx-kurumi');
+    arena.classList.add('fx-' + battle[event.side].id);
+    const stage = $('#duel-stage');
+    if (stage) {
+      stage.classList.remove('is-impact');
+      void stage.offsetWidth;
+      stage.classList.add('is-impact');
+    }
+    const screenEl = $('#screen-battle');
+    screenEl.classList.remove('is-shaking', 'is-crit-flash');
+    void screenEl.offsetWidth;
+    if (event.critCount > 0 || event.forcedCrit) screenEl.classList.add('is-crit-flash');
+    screenEl.classList.add('is-shaking');
+
+    const damageLayer = $('#damage-layer');
+    const hitCount = event.hits ? event.hits.length : 1;
+    const totalShown = Math.min(hitCount, 4);
+    for (let i = 0; i < totalShown; i += 1) {
+      const hit = event.hits[i];
+      spawnDamageNumber(damageLayer, hit.damage, targetSide, hit.crit, i * 80, hitCount > 1 ? '第 ' + (i + 1) + ' 段' : '');
+    }
+    if (event.heal > 0) {
+      later(function () {
+        spawnHealNumber(damageLayer, event.heal, event.side);
+      }, 220);
+    }
+    if (event.lowHpBonusApplied) {
+      spawnCombatTag(arena, '血月增伤', event.side === 'player' ? 'player' : 'enemy');
+    }
+    if (event.forcedCrit) {
+      spawnCombatTag(arena, '首击暴击', event.side === 'player' ? 'player' : 'enemy');
+    }
+    if (event.marksConsumed > 0) {
+      spawnCombatTag(arena, '印记引爆 ×' + event.marksConsumed, event.side === 'player' ? 'player' : 'enemy');
+    }
+    if (event.shieldAbsorbed > 0) {
+      spawnCombatTag(arena, '护盾 -' + event.shieldAbsorbed, event.side === 'player' ? 'enemy' : 'player');
+    }
+
+    Sound.hit(event.critCount > 0 || event.forcedCrit);
+    if (event.heal > 0) {
+      later(function () { Sound.heal(); }, 220);
+    }
+    spawnImpact(targetSide, battle[event.side].color);
+
+    later(function () {
+      attackerPanel.classList.remove('is-attacking');
+      targetPanel.classList.remove('is-hit');
+      screenEl.classList.remove('is-shaking', 'is-crit-flash');
+      arena.classList.remove('fx-vampire', 'fx-naruto', 'fx-shadow', 'fx-wanqing', 'fx-kurumi');
+    }, 700);
+  }
+
+  function spawnDamageNumber(layer, amount, targetSide, crit, delay, label) {
+    if (!layer) return;
+    later(function () {
+      const number = document.createElement('span');
+      number.className = 'damage-number ' + (targetSide === 'enemy' ? 'on-enemy' : 'on-player') + (crit ? ' is-crit' : '');
+      number.style.left = (42 + Math.random() * 22).toFixed(1) + '%';
+      number.style.setProperty('--drift', (Math.random() * 50 - 25).toFixed(0) + 'px');
+      number.innerHTML = (label ? '<small>' + label + '</small>' : '') + (crit ? '<em>暴击</em>' : '') + '<b>-' + amount + '</b>';
+      layer.appendChild(number);
+      setTimeout(function () { number.remove(); }, 1050);
+    }, delay || 0);
+  }
+
+  function spawnHealNumber(layer, amount, side) {
+    if (!layer) return;
+    const number = document.createElement('span');
+    number.className = 'damage-number is-heal ' + (side === 'player' ? 'on-player' : 'on-enemy');
+    number.style.left = (46 + Math.random() * 14).toFixed(1) + '%';
+    number.style.setProperty('--drift', (Math.random() * 30 - 15).toFixed(0) + 'px');
+    number.innerHTML = '<em>回复</em><b>+' + amount + '</b>';
+    layer.appendChild(number);
+    setTimeout(function () { number.remove(); }, 1050);
+  }
+
+  function spawnCombatTag(arena, text, side) {
+    const tag = document.createElement('span');
+    tag.className = 'combat-fx-tag ' + (side === 'player' ? 'is-player' : 'is-enemy');
+    tag.textContent = text;
+    arena.appendChild(tag);
+    setTimeout(function () { tag.remove(); }, 950);
+  }
+
+  function spawnImpact(targetSide, color) {
+    const layer = $('#damage-layer');
+    if (!layer) return;
+    const burst = document.createElement('div');
+    burst.className = 'impact-burst ' + (targetSide === 'enemy' ? 'on-enemy' : 'on-player');
+    burst.style.left = (52 + Math.random() * 8).toFixed(1) + '%';
+    for (let i = 0; i < 10; i += 1) {
+      const dot = document.createElement('i');
+      dot.style.setProperty('--angle', (i * 36 + Math.random() * 12).toFixed(0) + 'deg');
+      dot.style.setProperty('--distance', (32 + Math.random() * 50).toFixed(0) + 'px');
+      dot.style.setProperty('--color', color);
+      burst.appendChild(dot);
+    }
+    layer.appendChild(burst);
+    setTimeout(function () { burst.remove(); }, 800);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 结算 / 投降 / 玩法                                                  */
+  /* ------------------------------------------------------------------ */
+
+  function buildLadderResultHtml(details) {
+    if (!details) return '';
+    const isPromotion = !!details.promotion;
+    const delta = details.starDelta;
+    let deltaClass = 'is-even';
+    let deltaText = '±0';
+    if (isPromotion) {
+      deltaClass = 'is-promote';
+      deltaText = '晋级';
+    } else if (delta > 0) {
+      deltaClass = 'is-up';
+      deltaText = '+' + delta;
+    } else if (delta < 0) {
+      deltaClass = 'is-down';
+      deltaText = String(delta);
+    }
+    const tags = [];
+    if (details.result === 'win') {
+      tags.push('<span class="ladder-tag is-win">胜 +3</span>');
+      if (details.bonusStars > 0) tags.push('<span class="ladder-tag is-streak">连胜 +' + details.bonusStars + '</span>');
+      if (isPromotion) tags.push('<span class="ladder-tag is-promote">晋级奖励</span>');
+    } else if (details.result === 'loss') {
+      if (details.protected) tags.push('<span class="ladder-tag is-protect">段位保护</span>');
+      else tags.push('<span class="ladder-tag is-lose">失败 -2</span>');
+      tags.push('<span class="ladder-tag is-lose">连胜清空</span>');
+    } else {
+      tags.push('<span class="ladder-tag is-draw">平局 +' + (details.starDelta > 0 ? '1' : '0') + '</span>');
+      if (details.capped) tags.push('<span class="ladder-tag is-protect">已达上限</span>');
+    }
+    const promotionHtml = isPromotion
+      ? '<div class="ladder-promotion">' +
+          '<span class="ladder-promotion-burst"></span>' +
+          '<strong>晋级成功</strong>' +
+          '<p>' + details.promotion.fromLabel + ' → ' + details.promotion.toLabel + '</p>' +
+        '</div>'
+      : '';
+    return '' +
+      '<div class="ladder-result-card ' + (isPromotion ? 'is-promotion' : '') + '">' +
+        '<div class="ladder-result-head"><span>天梯结算</span><small>' + Ladder.streakText(details.profile.streak) + '</small></div>' +
+        '<div class="ladder-rank-change">' +
+          '<div class="ladder-rank-box is-before"><span>赛前</span><strong>' + details.before.label + '</strong></div>' +
+          '<div class="ladder-rank-arrow">→</div>' +
+          '<div class="ladder-rank-box is-after"><span>赛后</span><strong>' + details.after.label + '</strong></div>' +
+          '<div class="ladder-delta ' + deltaClass + '">' + deltaText + '</div>' +
+        '</div>' +
+        '<div class="ladder-tag-row">' + tags.join('') + '</div>' +
+        '<p class="ladder-note">' + details.note + '</p>' +
+        promotionHtml +
+      '</div>';
+  }
+
+  function showResult() {
+    const battle = App.battle;
+    if (!battle || !battle.result) return;
+    clearTimers();
+    updateBattleUI();
+    App.inputLocked = true;
+    const result = battle.result;
+    const isWin = result.winner === 'player';
+    const isDraw = result.winner === 'draw';
+    const title = isWin ? '胜 利' : isDraw ? '平 局' : '败 北';
+    const kicker = isWin ? 'VICTORY' : isDraw ? 'DRAW' : 'DEFEAT';
+    const reason = result.reason === 'surrender'
+      ? '你选择了投降，本局判负。'
+      : result.reason === 'rounds'
+        ? '二十五格签途走尽，双方均存活。'
+        : isWin
+          ? '对手的生命归零，这场六道签局由你写下结局。'
+          : '你的生命归零，签途在此暂告一段落。';
+    const resultClass = isWin ? 'is-win' : isDraw ? 'is-draw' : 'is-lose';
+    const stats = battle.stats;
+
+    let ladderDetails = App.ladderResult;
+    if (App.mode === 'ladder' && !App.ladderAwarded) {
+      const profile = Ladder.loadProfile();
+      ladderDetails = Ladder.applyResult(profile, Ladder.resultToKey(result.winner));
+      Ladder.saveProfile(ladderDetails.profile);
+      App.ladderProfile = ladderDetails.profile;
+      App.ladderResult = ladderDetails;
+      App.ladderAwarded = true;
+    }
+    const ladderHtml = App.mode === 'ladder' ? buildLadderResultHtml(ladderDetails) : '';
+    const modeNote = App.mode === 'ladder'
+      ? '<span class="result-mode-chip is-ladder">天梯赛</span>'
+      : '<span class="result-mode-chip">普通对战 · 不计天梯星数</span>';
+
+    const overlay = showOverlay(
+      '<div class="result-panel ' + resultClass + (App.mode === 'ladder' ? ' has-ladder' : '') + '">' +
+        '<div class="result-petals" aria-hidden="true"></div>' +
+        '<p class="eyebrow">' + kicker + (App.mode === 'ladder' ? ' · 天梯赛' : ' · 普通对战') + ' · 第 ' + result.rounds + ' 回合</p>' +
+        '<h2 class="result-title">' + title + '</h2>' +
+        '<p class="result-reason">' + reason + '</p>' +
+        '<div class="result-duel">' +
+          '<div class="result-fighter" style="' + charStyle(battle.player.char) + '"><span class="result-portrait">' + portraitImg(battle.player.char, 'result-portrait-img') + '<b>' + battle.player.glyph + '</b></span><strong>' + battle.player.name + '</strong><small>你 · HP ' + battle.player.hp + ' / ' + battle.player.maxHp + '</small></div>' +
+          '<span class="result-vs">VS</span>' +
+          '<div class="result-fighter" style="' + charStyle(battle.enemy.char) + '"><span class="result-portrait">' + portraitImg(battle.enemy.char, 'result-portrait-img') + '<b>' + battle.enemy.glyph + '</b></span><strong>' + battle.enemy.name + '</strong><small>人机 · HP ' + battle.enemy.hp + ' / ' + battle.enemy.maxHp + '</small></div>' +
+        '</div>' +
+        '<div class="result-stats">' +
+          '<div><span>你的总伤害</span><strong>' + stats.playerDamage + '</strong></div>' +
+          '<div><span>你的回复量</span><strong>' + stats.playerHealing + '</strong></div>' +
+          '<div><span>暴击次数</span><strong>' + stats.crits + '</strong></div>' +
+          '<div><span>本局签运</span><strong class="result-tag-name">' + battle.tag.name + '</strong></div>' +
+        '</div>' +
+        ladderHtml +
+        '<div class="result-mode-row">' + modeNote + '</div>' +
+        '<div class="result-actions">' +
+          '<button class="primary-button" id="result-again" type="button"><span>再战一局</span><small>' + (App.mode === 'ladder' ? '继续天梯' : '重新选择角色') + '</small></button>' +
+          '<button class="ghost-button result-home" id="result-home" type="button">返回主页</button>' +
+        '</div>' +
+        '<p class="result-footnote">签运只影响你 · 所有数值已保留到整数</p>' +
+      '</div>',
+      'result-backdrop'
+    );
+    if (!isDraw) createResultPetals(overlay);
+    if (isWin) Sound.win();
+    else if (isDraw) Sound.draw();
+    else Sound.lose();
+    $('#result-again', overlay).addEventListener('click', function () {
+      App.battle = null;
+      openSelect();
+    });
+    $('#result-home', overlay).addEventListener('click', function () {
+      App.battle = null;
+      goHome();
+    });
+  }
+
+  function createResultPetals(overlay) {
+    const field = $('.result-petals', overlay);
+    if (!field) return;
+    for (let i = 0; i < 28; i += 1) {
+      const petal = document.createElement('i');
+      petal.style.left = (Math.random() * 100).toFixed(1) + '%';
+      petal.style.setProperty('--delay', (Math.random() * 1.8).toFixed(2) + 's');
+      petal.style.setProperty('--fall', (3.2 + Math.random() * 2.8).toFixed(2) + 's');
+      petal.style.setProperty('--size', (5 + Math.random() * 8).toFixed(1) + 'px');
+      field.appendChild(petal);
+    }
+  }
+
+  function openSurrenderModal() {
+    const battle = App.battle;
+    if (!battle || battle.phase === 'finished') return;
+    Sound.click();
+    const overlay = showOverlay(
+      '<div class="modal-card surrender-card">' +
+        '<span class="modal-seal">降</span>' +
+        '<p class="eyebrow">SURRENDER</p>' +
+        '<h3>确认投降？</h3>' +
+        '<p>投降后本局将直接判负，当前对局进度不会保留。</p>' +
+        '<div class="modal-actions">' +
+          '<button class="ghost-button" id="surrender-cancel" type="button">取消</button>' +
+          '<button class="danger-button" id="surrender-confirm" type="button">确认投降</button>' +
+        '</div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) closeOverlay();
+    });
+    $('#surrender-cancel', overlay).addEventListener('click', function () {
+      closeOverlay();
+      Sound.click();
+    });
+    $('#surrender-confirm', overlay).addEventListener('click', function () {
+      if (!App.battle || App.battle.phase === 'finished') return;
+      clearTimers();
+      closeOverlay();
+      Core.surrender(App.battle);
+      updateBattleUI();
+      App.inputLocked = true;
+      Sound.lose();
+      later(showResult, 420);
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 存档导入 / 导出                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function savePayload() {
+    return {
+      app: '六道签华',
+      saveVersion: 1,
+      exportedAt: new Date().toISOString(),
+      ladder: Ladder.loadProfile(),
+      settings: { soundOn: !!App.soundOn }
+    };
+  }
+
+  function encodeSavePayload(payload) {
+    const json = JSON.stringify(payload);
+    return 'LDJH1:' + btoa(unescape(encodeURIComponent(json)));
+  }
+
+  function decodeSaveText(text) {
+    let value = String(text || '').trim();
+    if (!value) throw new Error('存档码为空');
+    if (value.indexOf('LDJH1:') === 0) value = value.slice(6);
+    let json = value;
+    if (value.charAt(0) !== '{') {
+      json = decodeURIComponent(escape(atob(value)));
+    }
+    const payload = JSON.parse(json);
+    if (!payload || typeof payload !== 'object') throw new Error('存档格式不正确');
+    const rawLadder = payload.ladder || payload.profile || payload;
+    if (!rawLadder || typeof rawLadder.tier !== 'number' || typeof rawLadder.stars !== 'number') {
+      throw new Error('存档中没有可用的天梯数据');
+    }
+    return { payload: payload, profile: Ladder.normalize(rawLadder) };
+  }
+
+  function downloadSaveFile() {
+    const payload = savePayload();
+    const content = JSON.stringify(payload, null, 2);
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const date = new Date();
+    const stamp = date.getFullYear() + String(date.getMonth() + 1).padStart(2, '0') + String(date.getDate()).padStart(2, '0');
+    link.href = url;
+    link.download = '六道签华_存档_' + stamp + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showToast('存档文件已导出。', 'success');
+  }
+
+  function copySaveCode(button) {
+    const textarea = $('#save-code');
+    if (!textarea) return;
+    const text = textarea.value;
+    const done = function () {
+      showToast('存档码已复制，可发送到新设备。', 'success');
+      if (button) {
+        const oldText = button.textContent;
+        button.textContent = '已复制';
+        setTimeout(function () { button.textContent = oldText; }, 1400);
+      }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function () {
+        textarea.focus();
+        textarea.select();
+        try { document.execCommand('copy'); done(); } catch (e) { showToast('复制失败，请手动全选复制。', 'warn'); }
+      });
+    } else {
+      textarea.focus();
+      textarea.select();
+      try { document.execCommand('copy'); done(); } catch (e) { showToast('复制失败，请手动全选复制。', 'warn'); }
+    }
+  }
+
+  function importSaveText(text) {
+    let decoded;
+    try {
+      decoded = decodeSaveText(text);
+    } catch (error) {
+      showToast('导入失败：' + error.message, 'warn');
+      return false;
+    }
+    decoded.profile.updatedAt = Date.now();
+    Ladder.saveProfile(decoded.profile);
+    App.ladderProfile = decoded.profile;
+    if (decoded.payload.settings && typeof decoded.payload.settings.soundOn === 'boolean') {
+      App.soundOn = decoded.payload.settings.soundOn;
+      updateSoundButtons();
+    }
+    closeOverlay();
+    showToast('存档已导入：' + Ladder.rankLabel(decoded.profile), 'success');
+    return true;
+  }
+
+  function openSaveManager() {
+    const profile = Ladder.loadProfile();
+    App.ladderProfile = profile;
+    const code = encodeSavePayload(savePayload());
+    const overlay = showOverlay(
+      '<div class="modal-card save-card">' +
+        '<p class="eyebrow">DATA TRANSFER</p>' +
+        '<h3>存档管理</h3>' +
+        '<div class="save-current">' +
+          '<span class="save-current-seal">档</span>' +
+          '<div><span>当前天梯数据</span><strong>' + Ladder.rankLabel(profile) + '</strong>' +
+            '<small>胜 ' + profile.wins + ' · 负 ' + profile.losses + ' · 平 ' + profile.draws + ' · 连胜 ' + profile.streak + '</small></div>' +
+        '</div>' +
+        '<p class="save-desc">导出当前设备的天梯段位、星级、连胜与设置，在新设备粘贴存档码或导入存档文件即可继承。</p>' +
+        '<label class="save-label" for="save-code">存档码</label>' +
+        '<textarea id="save-code" class="save-code" spellcheck="false" aria-label="存档码">' + code + '</textarea>' +
+        '<div class="save-action-row">' +
+          '<button class="ghost-button" id="save-copy" type="button">复制存档码</button>' +
+          '<button class="ghost-button" id="save-download" type="button">下载存档文件</button>' +
+          '<button class="primary-button save-import" id="save-import" type="button"><span>导入此存档码</span></button>' +
+        '</div>' +
+        '<label class="save-file-label">从文件导入<input id="save-file" type="file" accept=".json,.txt,application/json,text/plain"></label>' +
+        '<p class="save-warning">导入会覆盖当前设备的天梯进度；请确认存档码来自你自己的设备。</p>' +
+        '<div class="modal-actions"><button class="ghost-button" data-close-overlay type="button">关闭</button></div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) closeOverlay();
+    });
+    $('#save-copy', overlay).addEventListener('click', function () { copySaveCode(this); });
+    $('#save-download', overlay).addEventListener('click', downloadSaveFile);
+    $('#save-import', overlay).addEventListener('click', function () {
+      importSaveText($('#save-code', overlay).value);
+    });
+    $('#save-file', overlay).addEventListener('change', function () {
+      const file = this.files && this.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function () {
+        const text = String(reader.result || '');
+        const textarea = $('#save-code', overlay);
+        if (textarea) textarea.value = text;
+        importSaveText(text);
+      };
+      reader.onerror = function () { showToast('文件读取失败。', 'warn'); };
+      reader.readAsText(file, 'utf-8');
+    });
+  }
+
+  function openGuide() {
+    Sound.click();
+    const overlay = showOverlay(
+      '<div class="modal-card guide-card">' +
+        '<p class="eyebrow">HOW TO PLAY</p>' +
+        '<h3>六道签华 · 玩法速览</h3>' +
+        '<div class="guide-scroll">' +
+          '<div class="guide-step"><b>01</b><div><strong>模式与选角</strong><p>战斗分为不计段位的普通对战和累计星数的天梯赛。你和人机各选一名角色；五名角色各有被动、普通攻击、强化技、终结技与 1—2 种专属印记。</p></div></div>' +
+          '<div class="guide-step"><b>02</b><div><strong>掷骰入局</strong><p>六条路线各有 25 个隐藏点数。掷出 1–6 点，对应踏上第 1–6 条路线；双方路线随即展示 5 秒。</p></div></div>' +
+          '<div class="guide-step"><b>03</b><div><strong>开局抽签</strong><p>大吉、吉、平、凶、大凶，效果只对你生效并持续整局。签运会改变每格点数、最终伤害，以及混沌增益/减益的出现概率。</p></div></div>' +
+          '<div class="guide-step"><b>04</b><div><strong>回合对决</strong><p>每回合比较双方当前格子的初始点数，点数大者先手。先消耗基础点，再消耗继承点；基础点未用最多继承 2 点，继承点单独延续。同一技能重复使用费用递增。技能命中会叠加或引爆角色专属印记。</p></div></div>' +
+          '<div class="guide-step"><b>05</b><div><strong>混沌涌动</strong><p>每消耗 1 点行动点，自己获得 1 点混沌值。混沌值达到 12 时，随机获得一个只作用于自己的增益或减益，然后重新积累。双方都有这套机制；点击战斗 HUD 中的「混沌」可查看当前效果。</p></div></div>' +
+          '<div class="guide-step"><b>06</b><div><strong>胜负</strong><p>将对手生命降至 0 即获胜；生命归零或投降则失败；走完 25 回合双方存活为平局。天梯赛会按胜负与连胜结算段位星数。</p></div></div>' +
+          '<div class="guide-tags"><span class="sign-chip sign-gold">大吉 · 每格+2 / 终伤+30% / 混沌增益+30%</span><span class="sign-chip sign-jade">吉 · 终伤+15% / 混沌增益+10%</span><span class="sign-chip sign-ink">平 · 无加成</span><span class="sign-chip sign-amber">凶 · 受伤+10% / 混沌减益+5%</span><span class="sign-chip sign-crimson">大凶 · 受伤+30% / 混沌减益+10%</span></div>' +
+          '<p class="guide-note">当前全局伤害系数为 0.72，混沌达到 12 点触发；详细规则与角色数值请查看游戏目录旁的「规则」文件夹。</p>' +
+        '</div>' +
+        '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>开始对弈</span></button></div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) closeOverlay();
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 事件绑定与初始化                                                    */
+  /* ------------------------------------------------------------------ */
+
+  function bindEvents() {
+    document.addEventListener('click', function (event) {
+      const actionEl = event.target.closest('[data-action]');
+      const modeEl = event.target.closest('[data-mode]');
+      if (modeEl) {
+        chooseMode(modeEl.getAttribute('data-mode'));
+        return;
+      }
+      if (actionEl) {
+        const action = actionEl.getAttribute('data-action');
+        if (action === 'go-home') goHome();
+        else if (action === 'go-characters') goCharacters();
+        else if (action === 'go-modes') openModeSelect();
+        else if (action === 'go-select') openSelect();
+        else if (action === 'open-guide') openGuide();
+        else if (action === 'open-save') openSaveManager();
+        else if (action === 'open-ladder-rules') openLadderRules();
+        else if (action === 'back-modes') openModeSelect();
+        else if (action === 'back-select') {
+          if (App.rolling) return;
+          openSelect();
+        }
+        return;
+      }
+      const closeEl = event.target.closest('[data-close-overlay]');
+      if (closeEl) closeOverlay();
+    });
+
+    $('#confirm-character').addEventListener('click', confirmCharacter);
+    $('#roll-dice').addEventListener('click', rollDice);
+    $('#skill-bar').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-skill-id]');
+      if (button && !button.disabled) onSkillClick(button.getAttribute('data-skill-id'));
+    });
+    $('#end-turn-button').addEventListener('click', function () {
+      if (App.inputLocked) return;
+      endPlayerTurn(false);
+    });
+    $('#surrender-button').addEventListener('click', openSurrenderModal);
+    $('#home-sound-toggle').addEventListener('click', toggleSound);
+    $('#battle-sound-toggle').addEventListener('click', toggleSound);
+    document.addEventListener('click', function (event) {
+      const chaosBadge = event.target.closest('[data-chaos-side]');
+      if (chaosBadge && App.battle) openChaosPanel(chaosBadge.getAttribute('data-chaos-side'));
+    });
+
+    document.addEventListener('pointerdown', function once() {
+      Sound.init();
+      document.removeEventListener('pointerdown', once);
+    }, { once: true });
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        const overlay = $('#overlay-root').firstElementChild;
+        if (overlay && overlay.classList.contains('modal-backdrop')) closeOverlay();
+      }
+    });
+  }
+
+  function init() {
+    bindEvents();
+    renderPetalField();
+    renderHomeCast();
+    renderCharacterGallery();
+    try {
+      const saved = localStorage.getItem('paperwar_sound');
+      if (saved === 'off') App.soundOn = false;
+    } catch (e) { /* 忽略 */ }
+    updateSoundButtons();
+    goScreen('home');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+
+
+
+
+
+

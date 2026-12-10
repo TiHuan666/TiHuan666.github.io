@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="六道签华——五名角色立绘、六道签途、混沌涌动、专属印记、递增技能费用与天梯段位的二次元单机回合制小游戏。">
+  <title>六道签华 · Rokudou Senka</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="world-bg" aria-hidden="true">
+    <div class="bg-wash bg-wash-a"></div>
+    <div class="bg-wash bg-wash-b"></div>
+    <div class="bg-sun"></div>
+    <div class="bg-cloud cloud-a"></div>
+    <div class="bg-cloud cloud-b"></div>
+    <div class="bg-cloud cloud-c"></div>
+    <div class="petal-field" id="petal-field"></div>
+    <div class="paper-grain"></div>
+  </div>
+
+  <main id="app" class="app-shell">
+    <!-- 首页 -->
+    <section id="screen-home" class="screen screen-home is-active" aria-label="游戏主页">
+      <header class="home-topbar">
+        <div class="brand-seal" aria-hidden="true">
+          <span>六道</span><span>签华</span>
+        </div>
+        <div class="topbar-tools">
+          <button class="ghost-button" data-action="open-save" type="button">存档</button>
+          <button class="ghost-button" data-action="open-guide" type="button">玩法</button>
+          <button class="round-icon-button" id="home-sound-toggle" type="button" aria-label="开关音效" title="开关音效">
+            <span class="sound-glyph">♪</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="home-hero">
+        <p class="eyebrow"><span class="eyebrow-line"></span>墨纸 · 签途 · 六道命运绘卷<span class="eyebrow-line"></span></p>
+        <h1 class="game-logo" aria-label="六道签华">
+          <span class="logo-word">六道</span><span class="logo-word logo-word-accent">签华</span>
+        </h1>
+        <p class="logo-sub">ROKUDO SENKA · FATE OF INK</p>
+        <p class="home-lead">六条暗藏玄机的签途，一纸之间定胜负。<br>选一位角色，掷下命运之骰，看看今夜的签运站在谁那边。</p>
+
+        <div class="home-cast" id="home-cast" aria-label="初始角色"></div>
+
+        <nav class="home-menu" aria-label="主菜单">
+          <button class="menu-card menu-card-character" data-action="go-characters" type="button">
+            <span class="menu-card-index">壹</span>
+            <span class="menu-card-copy">
+              <span class="menu-card-kicker">CHARACTER</span>
+              <span class="menu-card-label">角色</span>
+              <span class="menu-card-desc">查看角色属性、被动与招式详解</span>
+            </span>
+            <span class="menu-card-arrow">→</span>
+          </button>
+          <button class="menu-card menu-card-battle" data-action="go-modes" type="button">
+            <span class="menu-card-index">贰</span>
+            <span class="menu-card-copy">
+              <span class="menu-card-kicker">BATTLE</span>
+              <span class="menu-card-label">战斗</span>
+              <span class="menu-card-desc">普通对战 / 天梯段位赛，选择角色开始对弈</span>
+            </span>
+            <span class="menu-card-arrow">→</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="home-bottom">
+        <div class="sign-ribbon" aria-label="五种签运">
+          <span class="sign-chip sign-gold">大吉</span>
+          <span class="sign-chip sign-jade">吉</span>
+          <span class="sign-chip sign-ink">平</span>
+          <span class="sign-chip sign-amber">凶</span>
+          <span class="sign-chip sign-crimson">大凶</span>
+        </div>
+        <p class="home-footnote">单机 · 回合制 · 六道二十五格</p>
+      </div>
+    </section>
+
+    <!-- 对战模式 -->
+    <section id="screen-mode" class="screen screen-page screen-mode" aria-label="选择对战模式">
+      <header class="page-header">
+        <button class="back-button" data-action="go-home" type="button"><span>←</span> 返回</button>
+        <div class="page-heading">
+          <p class="eyebrow">BATTLE MODE</p>
+          <h2>选择对战模式</h2>
+        </div>
+        <div class="step-indicator" aria-label="对战步骤">
+          <span class="step is-current">01 模式</span><i></i>
+          <span class="step">02 选角</span><i></i>
+          <span class="step">03 签途</span><i></i>
+          <span class="step">04 对决</span>
+        </div>
+      </header>
+
+      <div class="mode-layout">
+        <button class="mode-card mode-normal" data-mode="normal" type="button">
+          <span class="mode-card-top"><span>NORMAL BATTLE</span><i>自由对弈</i></span>
+          <span class="mode-emblem">弈</span>
+          <span class="mode-card-title">普通对战</span>
+          <span class="mode-card-desc">不计段位，随时开局。<br>适合熟悉角色、尝试签运与验证战术。</span>
+          <span class="mode-feature-row">
+            <span>角色选择</span><span>命运骰</span><span>五签</span>
+          </span>
+          <span class="mode-cta">进入选角 <em>→</em></span>
+        </button>
+
+        <button class="mode-card mode-ladder" data-mode="ladder" type="button">
+          <span class="mode-card-top"><span>RANKED · LADDER</span><i>段位赛</i></span>
+          <span class="mode-ladder-head">
+            <span class="ladder-medal" id="ladder-medal">一</span>
+            <span class="mode-ladder-identity">
+              <span class="mode-ladder-kicker">当前段位</span>
+              <strong id="mode-ladder-rank">一阶 1 星</strong>
+              <small id="mode-ladder-progress">1 / 10 星</small>
+            </span>
+            <span class="mode-streak" id="mode-ladder-streak">连胜 0</span>
+          </span>
+          <span class="mode-ladder-bar"><i id="mode-ladder-fill"></i></span>
+          <span class="mode-ladder-record">
+            <span>胜 <b id="mode-ladder-wins">0</b></span>
+            <span>负 <b id="mode-ladder-losses">0</b></span>
+            <span>平 <b id="mode-ladder-draws">0</b></span>
+          </span>
+          <span class="mode-ladder-next" id="mode-ladder-next">本场胜利预计 +3 星</span>
+          <span class="mode-cta mode-cta-ladder">进入天梯 <em>→</em></span>
+        </button>
+      </div>
+
+      <div class="ladder-brief">
+        <div class="ladder-brief-copy">
+          <span class="ladder-brief-seal">段</span>
+          <div>
+            <strong>天梯规则</strong>
+            <p>胜利 +3 星，失败 -2 星，平局 +1 星；2–3 连胜额外 +1，4–9 连胜额外 +3，10 连胜及以上额外 +5。每阶 10 星前失败不掉星，达到最高星级后再胜一场即可进阶。</p>
+          </div>
+        </div>
+        <button class="ghost-button" data-action="open-ladder-rules" type="button">查看完整规则</button>
+      </div>
+
+      <div class="mode-cast" id="mode-cast" aria-hidden="true"></div>
+    </section>
+
+    <!-- 角色图鉴 -->
+    <section id="screen-characters" class="screen screen-page screen-characters" aria-label="角色图鉴">
+      <header class="page-header">
+        <button class="back-button" data-action="go-home" type="button"><span>←</span> 返回</button>
+        <div class="page-heading">
+          <p class="eyebrow">CHARACTER ARCHIVE</p>
+          <h2>角色图鉴</h2>
+        </div>
+        <p class="page-header-note">属性、被动与招式一览<br><span>红色数字为伤害倍率与计算数据</span></p>
+      </header>
+      <div class="character-grid" id="character-grid"></div>
+      <footer class="page-footer-note">所有数值均按四舍五入保留到整数 · 暴击伤害按“基础 + 爆伤加成”计算 · 实际伤害另乘全局系数 0.72</footer>
+    </section>
+
+    <!-- 选角 -->
+    <section id="screen-select" class="screen screen-page screen-select" aria-label="选择角色">
+      <header class="page-header">
+        <button class="back-button" data-action="back-modes" type="button"><span>←</span> 返回</button>
+        <div class="page-heading">
+          <p class="eyebrow">CHOOSE YOUR HERO</p>
+          <h2>选择出战角色</h2>
+        </div>
+        <div class="step-indicator" aria-label="对战步骤">
+          <span class="step is-done">01 模式</span><i></i>
+          <span class="step is-current">02 选角</span><i></i>
+          <span class="step">03 签途</span><i></i>
+          <span class="step">04 对决</span>
+        </div>
+      </header>
+
+      <div class="select-layout">
+        <div class="select-grid" id="select-grid"></div>
+        <aside class="select-aside">
+          <div class="mode-indicator" id="select-mode-indicator">
+            <span class="mode-dot"></span>
+            <span id="select-mode-label">普通对战</span>
+          </div>
+          <div class="vs-card">
+            <div class="vs-side">
+              <span class="vs-side-label">你</span>
+              <div class="vs-avatar" id="select-player-avatar"><span>?</span></div>
+              <strong id="select-player-name">待选择</strong>
+            </div>
+            <div class="vs-mark"><span>VS</span></div>
+            <div class="vs-side vs-side-enemy">
+              <span class="vs-side-label">人机</span>
+              <div class="vs-avatar" id="select-enemy-avatar"><span>?</span></div>
+              <strong id="select-enemy-name">等待中</strong>
+            </div>
+          </div>
+          <p class="select-note" id="select-note">先选一位角色吧。骰子会决定你和人机各自踏上哪条路线。</p>
+          <button class="primary-button select-confirm" id="confirm-character" type="button" disabled>
+            <span>确认出战</span><small>进入命运骰</small>
+          </button>
+        </aside>
+      </div>
+      <p class="page-footer-note select-footer">选择即命运 · 确认后将由人机锁定另一名角色</p>
+    </section>
+
+    <!-- 路线与骰子 -->
+    <section id="screen-route" class="screen screen-page screen-route" aria-label="命运骰与路线">
+      <header class="page-header compact-header">
+        <button class="back-button" data-action="back-select" type="button"><span>←</span> 重选角色</button>
+        <div class="page-heading">
+          <p class="eyebrow">SIX PATHS OF FATE</p>
+          <h2>六道签途</h2>
+        </div>
+        <div class="step-indicator" aria-label="对战步骤">
+          <span class="step is-done">01 模式</span><i></i>
+          <span class="step is-done">02 选角</span><i></i>
+          <span class="step is-current">03 签途</span><i></i>
+          <span class="step">04 对决</span>
+        </div>
+      </header>
+
+      <div class="route-stage">
+        <div class="route-dossier dossier-player">
+          <div class="dossier-avatar" id="route-player-avatar"><span>?</span></div>
+          <div>
+            <span class="dossier-label">你 · PLAYER</span>
+            <strong id="route-player-name">—</strong>
+            <small id="route-player-title">—</small>
+          </div>
+        </div>
+
+        <div class="dice-stage">
+          <div class="dice-block dice-player">
+            <span class="dice-caption">你</span>
+            <div class="die" id="player-die" aria-label="玩家骰子">
+              <span class="die-face"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            </div>
+            <span class="dice-result" id="player-dice-result">?</span>
+          </div>
+          <div class="roll-center">
+            <p class="roll-kicker">ROLL THE FATE</p>
+            <button class="primary-button roll-button" id="roll-dice" type="button">
+              <span>掷骰定命</span><small>点数对应路线编号</small>
+            </button>
+            <p class="roll-hint">六条路线共用同一组点数池，总点数完全一致</p>
+          </div>
+          <div class="dice-block dice-enemy">
+            <span class="dice-caption">人机</span>
+            <div class="die" id="enemy-die" aria-label="人机骰子">
+              <span class="die-face"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            </div>
+            <span class="dice-result" id="enemy-dice-result">?</span>
+          </div>
+        </div>
+
+        <div class="route-dossier dossier-enemy">
+          <div class="dossier-avatar" id="route-enemy-avatar"><span>?</span></div>
+          <div>
+            <span class="dossier-label">人机 · CPU</span>
+            <strong id="route-enemy-name">—</strong>
+            <small id="route-enemy-title">—</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="route-board" id="route-board" aria-label="六条路线"></div>
+      <p class="route-tip"><span class="tip-mark">?</span> 路线点数在选中前隐藏。骰子落下后，只会展示你和人机选中的两条路线。</p>
+      <div class="route-verse" aria-hidden="true">
+        <span class="route-verse-line"></span>
+        <span class="route-verse-seal">弈</span>
+        <p>六道签途 · 落子无悔</p>
+        <span class="route-verse-line"></span>
+      </div>
+    </section>
+
+    <!-- 对局 -->
+    <section id="screen-battle" class="screen screen-battle" aria-label="对局">
+      <header class="battle-header">
+        <div class="battle-round-pill">
+          <span class="round-label">ROUND</span>
+          <strong id="battle-round-number">1</strong>
+          <span class="round-total">/ 25</span>
+        </div>
+        <span class="battle-mode-badge" id="battle-mode-badge">普通</span>
+        <div class="battle-tag-banner" id="battle-tag-banner">
+          <span class="tag-banner-seal" id="tag-banner-seal">签</span>
+          <div>
+            <span class="tag-banner-name" id="tag-banner-name">签运</span>
+            <span class="tag-banner-effect" id="tag-banner-effect">等待抽签</span>
+          </div>
+        </div>
+        <div class="battle-header-actions">
+          <button class="round-icon-button battle-sound" id="battle-sound-toggle" type="button" aria-label="开关音效" title="开关音效">♪</button>
+          <button class="surrender-button" id="surrender-button" type="button">投降</button>
+        </div>
+      </header>
+
+      <section class="combatant enemy-combatant" id="enemy-combatant" aria-label="对手信息">
+        <div class="combatant-avatar enemy-avatar" id="battle-enemy-avatar"><span>?</span><b class="avatar-ring"></b></div>
+        <div class="combatant-body">
+          <div class="combatant-name-row">
+            <span class="side-tag">人机</span>
+            <strong id="battle-enemy-name">对手</strong>
+            <span class="combatant-title" id="battle-enemy-title"></span>
+            <span class="passive-chip" id="enemy-passive-chip"></span>
+          </div>
+          <div class="hp-row">
+            <div class="hp-bar enemy-hp"><div class="hp-fill" id="enemy-hp-fill"></div><span class="hp-shine"></span></div>
+            <span class="hp-text" id="enemy-hp-text">0 / 0</span>
+          </div>
+          <div class="combatant-stats" id="enemy-stats"></div>
+          <div class="combatant-status-row">
+            <span class="mark-row" id="enemy-mark-row"></span>
+            <button class="chaos-badge" id="enemy-chaos-badge" data-chaos-side="enemy" type="button" title="查看混沌与效果">
+              <span class="chaos-badge-label">混沌</span>
+              <b id="enemy-chaos-value">0</b>
+              <small>/ 12</small>
+              <i class="chaos-badge-fill" id="enemy-chaos-fill"></i>
+            </button>
+            <span class="shield-chip" id="enemy-shield-chip" hidden>盾 0</span>
+            <span class="chaos-effect-chips" id="enemy-effect-chips"></span>
+          </div>
+        </div>
+        <div class="point-crystal enemy-point-crystal">
+          <span>本回合点数</span>
+          <strong id="enemy-action-points">?</strong>
+          <small id="enemy-points-note">隐藏路线</small>
+        </div>
+      </section>
+
+      <section class="arena" id="battle-arena">
+        <div class="arena-left">
+          <div class="round-callout" id="round-callout">
+            <span class="round-callout-kicker">本回合</span>
+            <div class="point-duel">
+              <div class="point-card point-player">
+                <span>你</span><strong id="round-player-point">?</strong><small id="round-player-initial">初始 —</small>
+              </div>
+              <div class="point-vs"><span>VS</span><em id="round-first-mark">先手</em></div>
+              <div class="point-card point-enemy">
+                <span>人机</span><strong id="round-enemy-point">?</strong><small id="round-enemy-initial">初始 —</small>
+              </div>
+            </div>
+            <p class="initiative-text" id="initiative-text">等待开局</p>
+          </div>
+          <div class="tag-detail-card" id="tag-detail-card">
+            <span class="tag-detail-kicker">本局签运</span>
+            <strong id="tag-detail-name">—</strong>
+            <p id="tag-detail-effect">—</p>
+          </div>
+        </div>
+
+        <div class="arena-center">
+          <div class="turn-prompt" id="turn-prompt">
+            <span class="turn-dot"></span>
+            <span id="turn-prompt-text">准备中…</span>
+          </div>
+          <div class="duel-stage" id="duel-stage">
+            <span class="stage-rune rune-a">策</span>
+            <span class="stage-rune rune-b">势</span>
+            <span class="stage-rune rune-c">弈</span>
+            <div class="stage-art stage-art-player" id="stage-art-player" aria-hidden="true"></div>
+            <div class="stage-art stage-art-enemy" id="stage-art-enemy" aria-hidden="true"></div>
+            <div class="stage-ring stage-ring-a"></div>
+            <div class="stage-ring stage-ring-b"></div>
+            <div class="stage-sigil" id="stage-sigil">弈</div>
+            <p class="stage-kicker" id="stage-kicker">INK DUEL</p>
+            <p class="stage-line" id="stage-line">等待开局</p>
+            <p class="stage-last" id="stage-last">命运落笔之前，先看清手中的点数。</p>
+          </div>
+          <div class="battle-log" id="battle-log" aria-live="polite"></div>
+          <div class="arena-fx" id="arena-fx" aria-hidden="true"></div>
+          <div class="damage-layer" id="damage-layer" aria-hidden="true"></div>
+        </div>
+
+        <div class="arena-right">
+          <div class="order-card">
+            <span class="order-kicker">TURN ORDER</span>
+            <p id="turn-order-text">双方未行动</p>
+          </div>
+          <div class="hint-card" id="battle-hint">
+            <span class="hint-mark">!</span>
+            <p id="battle-hint-text">本回合可使用对应点数的招式。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="route-strip" aria-label="玩家路线">
+        <div class="route-strip-head">
+          <div class="route-strip-title"><span class="route-dot"></span>你的签途<span class="route-sub">六道之一 · 二十五格</span></div>
+          <div class="route-strip-meta">
+            <span id="route-tag-inline">签运 —</span>
+            <span id="route-progress-text">1 / 25</span>
+          </div>
+        </div>
+        <div class="route-cells" id="player-route-cells"></div>
+      </section>
+
+      <section class="player-dock" aria-label="玩家操作区">
+        <div class="combatant player-combatant" id="player-combatant">
+          <div class="combatant-avatar player-avatar" id="battle-player-avatar"><span>?</span><b class="avatar-ring"></b></div>
+          <div class="combatant-body">
+            <div class="combatant-name-row">
+              <span class="side-tag side-tag-player">你</span>
+              <strong id="battle-player-name">玩家</strong>
+              <span class="combatant-title" id="battle-player-title"></span>
+              <span class="passive-chip player-passive" id="player-passive-chip"></span>
+            </div>
+            <div class="hp-row">
+              <div class="hp-bar player-hp"><div class="hp-fill" id="player-hp-fill"></div><span class="hp-shine"></span></div>
+              <span class="hp-text" id="player-hp-text">0 / 0</span>
+            </div>
+            <div class="combatant-stats" id="player-stats"></div>
+            <div class="combatant-status-row">
+              <span class="mark-row" id="player-mark-row"></span>
+              <button class="chaos-badge" id="player-chaos-badge" data-chaos-side="player" type="button" title="查看混沌与效果">
+                <span class="chaos-badge-label">混沌</span>
+                <b id="player-chaos-value">0</b>
+                <small>/ 12</small>
+                <i class="chaos-badge-fill" id="player-chaos-fill"></i>
+              </button>
+              <span class="shield-chip" id="player-shield-chip" hidden>盾 0</span>
+              <span class="chaos-effect-chips" id="player-effect-chips"></span>
+            </div>
+          </div>
+          <div class="point-crystal player-point-crystal">
+            <span>行动点</span>
+            <strong id="player-action-points">?</strong>
+            <small id="player-points-note">本回合可用</small>
+          </div>
+        </div>
+        <div class="action-zone">
+          <div class="skill-bar" id="skill-bar"></div>
+          <div class="action-side">
+            <button class="end-turn-button" id="end-turn-button" type="button">
+              <span>结束回合</span><small>将行动权交给对手</small>
+            </button>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div class="overlay-root" id="overlay-root"></div>
+  <div class="toast-root" id="toast-root" aria-live="polite"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/ladder.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
+
+
+
+
+
