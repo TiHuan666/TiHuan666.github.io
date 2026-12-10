@@ -7276,3 +7276,132 @@ body.android-app .select-footer {
     margin-top: 2px;
   }
 }
+
+/* 手机网页：横屏使用 1700 宽虚拟桌面；竖屏提示旋转 */
+body.android-app .character-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mobile-rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(255, 228, 211, 0.94), transparent 46%),
+    linear-gradient(160deg, #f8eee7, #edf0ed 58%, #f7e7e6);
+}
+
+.mobile-rotate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: min(560px, 72vw);
+  min-height: 300px;
+  padding: 40px 36px;
+  border: 1px solid rgba(185, 79, 94, 0.24);
+  border-radius: 28px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(255, 233, 214, 0.88), transparent 62%),
+    rgba(255, 251, 244, 0.94);
+  box-shadow: 0 24px 70px rgba(99, 57, 67, 0.16);
+  text-align: center;
+}
+
+.mobile-rotate-seal {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  margin-bottom: 16px;
+  border: 1px solid rgba(178, 59, 80, 0.55);
+  border-radius: 50%;
+  color: var(--coral-deep);
+  font-family: var(--font-display);
+  font-size: 40px;
+}
+
+.mobile-rotate-card h2 {
+  margin: 4px 0 8px;
+  font-family: var(--font-display);
+  font-size: 36px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.mobile-rotate-card p:not(.eyebrow) {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.mobile-rotate-arrow {
+  margin-top: 18px;
+  color: var(--coral-deep);
+  font-size: 34px;
+  animation: rotateHint 2.2s ease-in-out infinite;
+}
+
+@keyframes rotateHint {
+  0%, 100% { transform: rotate(-18deg); }
+  50% { transform: rotate(18deg); }
+}
+
+@media (orientation: portrait) {
+  html.mobile-web .mobile-rotate-overlay {
+    display: flex;
+  }
+  html.mobile-web main {
+    visibility: hidden;
+  }
+  html.mobile-web body {
+    overflow: hidden;
+  }
+}
+
+@media (orientation: landscape) {
+  html.mobile-web .mobile-rotate-overlay {
+    display: none;
+  }
+}
+
+@media (orientation: portrait) {
+  html.mobile-web .mobile-rotate-card {
+    width: min(1180px, 84vw);
+    min-height: 620px;
+    padding: 76px 64px;
+    border-radius: 52px;
+  }
+
+  html.mobile-web .mobile-rotate-seal {
+    width: 130px;
+    height: 130px;
+    margin-bottom: 28px;
+    font-size: 68px;
+  }
+
+  html.mobile-web .mobile-rotate-card .eyebrow {
+    font-size: 20px;
+    letter-spacing: 0.22em;
+  }
+
+  html.mobile-web .mobile-rotate-card h2 {
+    margin: 8px 0 16px;
+    font-size: 82px;
+  }
+
+  html.mobile-web .mobile-rotate-card p:not(.eyebrow) {
+    font-size: 28px;
+    line-height: 1.8;
+  }
+
+  html.mobile-web .mobile-rotate-arrow {
+    margin-top: 30px;
+    font-size: 66px;
+  }
+}
