@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
   'use strict';
 
   const DATA = window.PaperWarData;
@@ -90,6 +90,24 @@
 
   function skillTypeLabel(type) {
     return DATA.SKILL_TYPE_LABEL[type] || type;
+  }
+
+  function skillPointText(skill) {
+    if (!skill) return '—';
+    if (skill.cost === 'all') return '全部点数';
+    return skill.cost + ' 点';
+  }
+
+  function skillExtraTags(skill) {
+    let text = '';
+    if (skill.cd) text += '<span class="skill-cd-tag">冷却 ' + skill.cd + ' 回合</span>';
+    if (skill.variant) text += '<span class="skill-variant-tag">变体</span>';
+    return text;
+  }
+
+  function markLimitText(mark) {
+    if (!mark) return '';
+    return mark.unlimited ? '无上限' : '最多 ' + mark.max + ' 层';
   }
 
   function avatarGlyph(element) {
@@ -433,17 +451,18 @@
       const stats = char.stats;
       const skills = char.skills.map(function (skill) {
         return '' +
-          '<div class="skill-detail skill-type-' + skill.type + '">' +
+          '<div class="skill-detail skill-type-' + skill.type + (skill.variant ? ' is-variant' : '') + '">' +
             '<div class="skill-detail-head">' +
               '<span class="skill-type-pill">' + skillTypeLabel(skill.type) + '</span>' +
               '<strong>' + skill.name + '</strong>' +
-              '<span class="skill-point-cost"><b>' + skill.cost + '</b> 点</span>' +
+              skillExtraTags(skill) +
+              '<span class="skill-point-cost"><b>' + (skill.cost === 'all' ? '全部' : skill.cost) + '</b>' + (skill.cost === 'all' ? '' : ' 点') + '</span>' +
             '</div>' +
             '<p>' + skill.descHtml + '</p>' +
           '</div>';
       }).join('');
       return '' +
-        '<article class="character-card" style="' + charStyle(char) + '">' +
+        '<article class="character-card" data-char-id="' + char.id + '" style="' + charStyle(char) + '">' +
           '<div class="char-card-glow"></div>' +
           '<span class="char-watermark" aria-hidden="true">' + char.glyph + '</span>' +
           '<img class="char-card-portrait" src="' + char.portrait + '" alt="' + char.name + ' 角色形象" loading="eager">' +
@@ -458,11 +477,9 @@
             '</div>' +
           '</div>' +
           '<p class="char-quote">' + char.quote + '</p>' +
-          '<div class="char-stat-grid">' +
+          '<div class="char-stat-grid is-hp-only">' +
             '<div><span>生命</span><strong>' + stats.hp + '</strong></div>' +
-            '<div><span>攻击</span><strong>' + stats.atk + '</strong></div>' +
-            '<div><span>暴击率</span><strong>' + stats.critRate + '%</strong></div>' +
-            '<div><span>暴击伤害</span><strong>' + stats.critDmg + '%</strong></div>' +
+            '<div><span>定位</span><strong class="stat-text">' + char.difficulty + '</strong></div>' +
           '</div>' +
           '<div class="char-passive">' +
             '<span class="passive-label">被动</span>' +
@@ -473,13 +490,64 @@
             (char.marks || []).map(function (mark) {
               return '<span class="char-mark-chip" style="--mark-color:' + mark.color + '" title="' +
                 stripHtml(mark.descHtml) + '"><i>' + mark.glyph + '</i>' + mark.name +
-                '<small>' + (mark.target === 'self' ? '自身' : '目标') + ' · 最多 ' + mark.max + '</small></span>';
+                '<small>' + (mark.target === 'self' ? '自身' : '目标') + ' · ' + markLimitText(mark) + '</small></span>';
             }).join('') +
           '</div>' +
           '<div class="char-skills">' + skills + '</div>' +
           '<div class="char-bottom"><span>' + char.difficulty + '</span><span>' + char.lore + '</span></div>' +
         '</article>';
     }).join('');
+
+    $all('.character-card', grid).forEach(function (card) {
+      card.addEventListener('click', function () {
+        openCharacterDetail(card.getAttribute('data-char-id'));
+      });
+      card.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openCharacterDetail(card.getAttribute('data-char-id'));
+        }
+      });
+    });
+  }
+
+  function openCharacterDetail(charId) {
+    const char = DATA.getCharacter(charId);
+    if (!char) return;
+    Sound.click();
+    const marks = (char.marks || []).map(function (mark) {
+      return '<div class="detail-mark-row">' +
+        '<span class="detail-mark-glyph" style="--mark-color:' + mark.color + '">' + mark.glyph + '</span>' +
+        '<div><strong>' + mark.name + '</strong><p>' + mark.descHtml + '</p></div>' +
+      '</div>';
+    }).join('');
+    const skills = char.skills.map(function (skill) {
+      return '<div class="detail-skill-row' + (skill.variant ? ' is-variant' : '') + '">' +
+        '<div class="detail-skill-head"><span>' + skillTypeLabel(skill.type) + '</span><strong>' + skill.name + '</strong>' +
+          skillExtraTags(skill) + '<b>' + skillPointText(skill) + '</b></div>' +
+        '<p>' + skill.descHtml + '</p>' +
+      '</div>';
+    }).join('');
+    showOverlay(
+      '<div class="modal-card detail-card character-detail-card" style="' + charStyle(char) + '">' +
+        '<div class="detail-hero">' +
+          '<img src="' + char.portrait + '" alt="' + char.name + ' 角色形象">' +
+          '<div><p class="eyebrow">CHARACTER DETAIL</p><h3>' + char.name + '</h3>' +
+            '<p class="detail-subtitle">' + char.title + ' · ' + char.alias + '</p>' +
+            '<span class="char-element">' + char.element + '</span></div>' +
+        '</div>' +
+        '<div class="detail-stat-row is-hp-only">' +
+          '<span>生命 <b>' + char.stats.hp + '</b></span>' +
+          '<span>定位 <b class="stat-text">' + char.difficulty + '</b></span>' +
+        '</div>' +
+        '<section class="detail-section"><h4>被动</h4><div class="detail-passive"><strong>' + char.passive.name + '</strong><p>' + char.passive.descHtml + '</p></div></section>' +
+        '<section class="detail-section"><h4>专属印记</h4>' + marks + '</section>' +
+        '<section class="detail-section"><h4>技能</h4>' + skills + '</section>' +
+        '<p class="detail-flavor">' + char.quote + '</p>' +
+        '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
+      '</div>',
+      'modal-backdrop detail-backdrop'
+    );
   }
 
   function renderSelectGrid() {
@@ -498,10 +566,9 @@
           '<span class="select-card-quote">' + char.quote + '</span>' +
           '<span class="select-card-stats">' +
             '<span>生命 <b>' + char.stats.hp + '</b></span>' +
-            '<span>攻击 <b>' + char.stats.atk + '</b></span>' +
-            '<span>暴击 <b>' + char.stats.critRate + '%</b></span>' +
+            '<span>定位 <b class="stat-text">' + char.difficulty + '</b></span>' +
           '</span>' +
-          '<span class="select-card-skills">' + char.skills.map(function (skill) {
+          '<span class="select-card-skills">' + char.skills.filter(function (skill) { return !skill.variant; }).map(function (skill) {
             return '<i class="mini-skill mini-skill-' + skill.type + '">' + skill.name + '</i>';
           }).join('') + '</span>' +
           '<span class="select-card-check">✓</span>' +
@@ -992,15 +1059,10 @@
     $('#player-action-points').textContent = round ? playerPoints.total : '?';
     $('#enemy-action-points').textContent = round ? enemyPoints.total : '?';
     if (round) {
-      let playerNote = '基础 ' + playerPoints.base;
-      if (playerPoints.inherit > 0) playerNote += ' · 继承 ' + playerPoints.inherit;
-      $('#player-points-note').textContent = playerNote;
-      $('#player-points-note').title = '本回合格子点数 + 签运加成：' +
-        (round.playerCellPoints != null ? round.playerCellPoints : round.playerInitial) +
-        '；继承点会在基础点耗尽后使用。';
-      let enemyNote = '基础 ' + enemyPoints.base;
-      if (enemyPoints.inherit > 0) enemyNote += ' · 继承 ' + enemyPoints.inherit;
-      $('#enemy-points-note').textContent = enemyNote + ' · 路线隐藏';
+      $('#player-points-note').textContent = '本回合点数';
+      $('#player-points-note').title = '第 ' + round.number + ' 格初始 ' + round.playerInitial +
+        ' 点，结算签运与混沌后为 ' + round.playerPoints + ' 点；本回合用不完即作废。';
+      $('#enemy-points-note').textContent = '本回合点数 · 隐藏';
     } else {
       $('#player-points-note').textContent = '本回合可用';
       $('#enemy-points-note').textContent = '隐藏路线';
@@ -1009,10 +1071,10 @@
     $('#round-player-point').textContent = round ? round.playerPoints : '?';
     $('#round-enemy-point').textContent = round ? round.enemyPoints : '?';
     if (round) {
-      const pCarry = round.playerCarry ? ' · 继承 +' + round.playerCarry : '';
-      const eCarry = round.enemyCarry ? ' · 继承 +' + round.enemyCarry : '';
-      $('#round-player-initial').textContent = '基础 ' + round.playerCellPoints + pCarry;
-      $('#round-enemy-initial').textContent = '基础 ' + round.enemyCellPoints + eCarry;
+      $('#round-player-initial').textContent = '格点 ' + round.playerInitial +
+        (round.playerCellPoints !== round.playerInitial ? ' → ' + round.playerCellPoints : '');
+      $('#round-enemy-initial').textContent = '格点 ' + round.enemyInitial +
+        (round.enemyCellPoints !== round.enemyInitial ? ' → ' + round.enemyCellPoints : '');
     } else {
       $('#round-player-initial').textContent = '初始 —';
       $('#round-enemy-initial').textContent = '初始 —';
@@ -1109,24 +1171,16 @@
   function updateStats(side) {
     const battle = App.battle;
     const fighter = side === 'player' ? battle.player : battle.enemy;
-    const baseAtk = fighter.char.stats.atk;
-    let attack = baseAtk * (1 + Core.getEffectStat(battle, side, 'atkPct'));
-    let boosted = Core.getEffectStat(battle, side, 'atkPct') !== 0;
+    const skillDmg = Core.getEffectStat(battle, side, 'skillDmg');
+    const healMod = Core.getEffectStat(battle, side, 'healing');
+    const perm = side === 'player' ? battle.permSkillDmg.player : battle.permSkillDmg.enemy;
     const passive = fighter.char.passive;
-    if (passive && passive.type === 'lowHpAtk' && fighter.hp / fighter.maxHp < passive.threshold) {
-      const bonus = typeof passive.bonus === 'number' ? passive.bonus : (passive.value || 0);
-      attack = attack * (1 + bonus);
-      boosted = true;
-    }
-    attack = Math.round(attack);
-    let critRate = fighter.char.stats.critRate + Core.getEffectStat(battle, side, 'critRate');
-    critRate = Math.max(0, Math.min(100, Math.round(critRate)));
-    let critDmg = fighter.char.stats.critDmg + Core.getEffectStat(battle, side, 'critDmg');
-    critDmg = Math.max(0, Math.round(critDmg));
     const html = '' +
-      '<span><em>攻击</em><b class="' + (boosted ? 'is-boosted' : '') + '">' + attack + '</b></span>' +
-      '<span><em>暴击率</em><b class="' + (critRate !== fighter.char.stats.critRate ? 'is-boosted' : '') + '">' + critRate + '%</b></span>' +
-      '<span><em>暴击伤害</em><b class="' + (critDmg !== fighter.char.stats.critDmg ? 'is-boosted' : '') + '">' + critDmg + '%</b></span>' +
+      '<span><em>技能增伤</em><b class="' + (skillDmg !== 0 ? 'is-boosted' : '') + '">' +
+        (skillDmg > 0 ? '+' : '') + Math.round(skillDmg * 100) + '%</b></span>' +
+      '<span><em>回血修正</em><b class="' + (healMod !== 0 ? 'is-boosted' : '') + '">' +
+        (healMod > 0 ? '+' : '') + Math.round(healMod * 100) + '%</b></span>' +
+      (perm > 0 ? '<span><em>金币增伤</em><b class="is-boosted">+' + perm + '</b></span>' : '') +
       '<span><em>被动</em><b class="stat-passive">' + passive.name + '</b></span>';
     const target = $('#' + side + '-stats');
     if (target) target.innerHTML = html;
@@ -1159,7 +1213,7 @@
         const def = Core.findMarkDef(markId);
         if (!def) return;
         chips.push(
-          '<span class="mark-chip is-lit" style="--mark-color:' + def.color + '" title="' +
+          '<span class="mark-chip is-lit" data-mark-id="' + markId + '" style="--mark-color:' + def.color + '" title="' +
             stripHtml(def.descHtml) + '">' +
             '<i>' + def.glyph + '</i>' + def.name + ' ×' + count +
           '</span>'
@@ -1197,9 +1251,7 @@
       }
       if (!chips) return;
       const shown = effects.slice(0, 4).map(function (effect) {
-        const remaining = effect.expiresAt != null
-          ? '剩 ' + Math.max(1, effect.expiresAt - currentRound + 1) + ' 回合'
-          : '下一次技能';
+        const remaining = Core.effectRemainingText(battle, effect) || '下一次技能';
         return '<span class="chaos-effect-chip is-' + effect.kind + '" title="' +
           stripHtml(effect.descHtml) + '（' + remaining + '）">' +
           '<i>' + effect.glyph + '</i>' + effect.name +
@@ -1226,9 +1278,7 @@
     const currentRound = battle.round ? battle.round.number : 1;
     const list = effects.length
       ? effects.map(function (effect) {
-          const remaining = effect.expiresAt != null
-            ? '剩余 ' + Math.max(1, effect.expiresAt - currentRound + 1) + ' 回合'
-            : '下一次技能';
+          const remaining = Core.effectRemainingText(battle, effect) || '下一次技能';
           return '<div class="chaos-detail-row is-' + effect.kind + '">' +
             '<span class="chaos-detail-glyph">' + effect.glyph + '</span>' +
             '<div><strong>' + effect.name + '<em>' + (effect.kind === 'buff' ? '增益' : '减益') + '</em></strong>' +
@@ -1256,22 +1306,29 @@
   function isPassiveActive(fighter) {
     const passive = fighter.char.passive;
     if (!passive) return false;
-    if (passive.type === 'lowHpAtk') return fighter.hp / fighter.maxHp < passive.threshold;
-    if (passive.type === 'firstCrit') return !fighter.firstAttackUsed;
-    if (passive.type === 'lifesteal') return true;
-    if (passive.type === 'timeEye') return true;
-    if (passive.type === 'emberMark') return true;
-    return false;
+    if (passive.type === 'substitution') return !fighter.flags.substitutionUsed;
+    if (passive.type === 'timeBullet') {
+      if (passive.once !== false && fighter.flags.timeBulletUsed) return false;
+      const need = typeof passive.threshold === 'number' ? passive.threshold : 10;
+      return Core.getMark(fighter, 'clockbullet') >= need;
+    }
+    return true;
   }
 
   function passiveTitle(fighter) {
     const passive = fighter.char.passive;
     if (!passive) return '';
-    if (passive.type === 'lowHpAtk' && isPassiveActive(fighter)) {
-      const bonus = typeof passive.bonus === 'number' ? passive.bonus : (passive.value || 0);
-      return passive.name + '：已触发，攻击力提高 ' + Math.round(bonus * 100) + '%';
+    if (passive.type === 'substitution') {
+      return passive.name + (fighter.flags.substitutionUsed ? '：本场已消耗' : '：替身待发');
     }
-    if (passive.type === 'firstCrit') return passive.name + (fighter.firstAttackUsed ? '：本场已消耗' : '：首击暴击待发');
+    if (passive.type === 'timeBullet') {
+      const count = Core.getMark(fighter, 'clockbullet');
+      const need = typeof passive.threshold === 'number' ? passive.threshold : 10;
+      if (passive.once !== false && fighter.flags.timeBulletUsed) {
+        return passive.name + '：时之弹 ' + count + ' 层（本场免死已消耗）';
+      }
+      return passive.name + '：时之弹 ' + count + ' 层' + (count >= need ? '（免死就绪）' : '（免死需 ' + need + ' 层）');
+    }
     return passive.name + '：' + stripHtml(passive.descHtml);
   }
 
@@ -1302,51 +1359,174 @@
   function renderSkillBar() {
     const battle = App.battle;
     if (!battle) return;
-    const skills = battle.player.char.skills;
+    const skills = Core.getSkills(battle, 'player');
     const html = skills.map(function (skill) {
       const availability = Core.getSkillAvailability(battle, 'player', skill);
       const disabled = !availability.ok || App.inputLocked;
-      const cost = availability.cost || skill.cost;
-      const useCount = availability.useCount || 0;
+      const costMain = skill.cost === 'all'
+        ? '全部'
+        : String(availability.cost != null ? availability.cost : skill.cost);
+      const costUnit = skill.cost === 'all' ? '' : '<small>点</small>';
       let lockText = availability.text;
       if (availability.ok && App.inputLocked) lockText = '结算中';
-      const costExtra = useCount > 0
-        ? '<em class="skill-cost-up">+' + useCount + '</em>'
-        : '';
-      const escalation = useCount > 0
-        ? '<span class="skill-escalation">第 ' + (useCount + 1) + ' 次 · +' + useCount + '</span>'
-        : '';
+      if (availability.reason === 'cooldown' || availability.reason === 'resource') lockText = '';
+      const tags = [];
+      if (skill.variant) tags.push('<span class="skill-variant-tag">变体</span>');
+      const useCount = availability.useCount || 0;
+      if (useCount > 0) {
+        tags.push('<span class="skill-escalation">本回合第 ' + (useCount + 1) + ' 次 · +' + useCount + '</span>');
+      }
+      if (availability.cdLeft > 0) {
+        tags.push('<span class="skill-cd-tag is-cooling">冷却 ' + availability.cdLeft + '</span>');
+      } else if (skill.cd) {
+        tags.push('<span class="skill-cd-tag is-ready">冷却 ' + skill.cd + '</span>');
+      }
+      if (availability.requirements && availability.reason === 'resource') {
+        tags.push('<span class="skill-req">' + availability.requirements + '</span>');
+      }
+      const titleText = skill.name + ' · ' + (availability.ok ? '本次消耗 ' + (skill.cost === 'all' ? '全部点数' : availability.cost + ' 点') : availability.text);
       return '' +
         '<button class="skill-button skill-type-' + skill.type +
+          (skill.variant ? ' is-variant' : '') +
           (disabled ? ' is-disabled' : '') +
-          (useCount > 0 ? ' is-escalated' : '') +
+          (availability.cdLeft > 0 ? ' is-cooling' : '') +
           '" type="button" data-skill-id="' + skill.id + '"' + (disabled ? ' disabled' : '') +
-          ' title="' + skill.name + ' · 本次消耗 ' + cost + ' 点' +
-            (useCount > 0 ? '（基础 ' + skill.cost + ' 点，本回合第 ' + (useCount + 1) + ' 次使用 +' + useCount + '）' : '') + '">' +
+          ' title="' + titleText + '">' +
           '<span class="skill-button-top"><span class="skill-kind">' + skillTypeLabel(skill.type) + '</span>' +
-            '<span class="skill-cost"><b>' + cost + '</b><small>点</small>' + costExtra + '</span></span>' +
+            '<span class="skill-cost"><b>' + costMain + '</b>' + costUnit + '</span></span>' +
           '<strong class="skill-name">' + skill.name + '</strong>' +
           '<span class="skill-brief">' + skill.brief + '</span>' +
-          escalation +
+          (tags.length ? '<span class="skill-tags">' + tags.join('') + '</span>' : '') +
+          '<span class="skill-info-button" data-skill-info="' + skill.id + '" role="button" aria-label="查看技能详情">?</span>' +
           (!availability.ok ? '<span class="skill-lock">' + lockText + '</span>' : '') +
         '</button>';
     }).join('');
     $('#skill-bar').innerHTML = html;
     const endSmall = $('#end-turn-button small');
     if (endSmall) {
-      endSmall.textContent = battle.phase === 'player' && battle.pools.player > 0
-        ? '基础点最多保留 2 点 · 继承点延续'
+      endSmall.textContent = battle.phase === 'player'
+        ? '点数不保留'
         : '将行动权交给对手';
     }
     const target = $('#battle-hint-text');
     if (battle.phase === 'player') {
       target.textContent = '行动点 ' + battle.pools.player +
-        '：先消耗基础点；基础点未用最多继承 2 点，继承点单独延续；重复使用同一技能费用递增。';
+        '（本回合有效，不保留）；技能按类型消耗点数与印记，终结技有冷却；混沌 ' +
+        (battle.chaos.player || 0) + ' / ' + Core.CHAOS_THRESHOLD + '。';
     } else if (battle.phase === 'enemy') {
       target.textContent = '人机正在根据当前点数规划招式组合。';
     } else {
       target.textContent = '对局已经结束。';
     }
+  }
+
+  function openSkillInfo(skillId) {
+    let skill = null;
+    let owner = null;
+    DATA.CHARACTERS.some(function (char) {
+      const found = char.skills.find(function (item) { return item.id === skillId; });
+      if (found) {
+        skill = found;
+        owner = char;
+        return true;
+      }
+      return false;
+    });
+    if (!skill) return;
+    Sound.click();
+    const reqs = [];
+    if (skill.requires) {
+      skill.requires.forEach(function (req) {
+        const def = Core.findMarkDef(req.id);
+        reqs.push('需要 ' + (def ? def.name : req.id) + ' ' + req.count + ' 层');
+      });
+    }
+    if (skill.chakraCost) reqs.push('需要 查克拉 ' + skill.chakraCost + ' 层');
+    if (skill.cost === 'all') reqs.push('消耗当前全部行动点');
+    const consume = [];
+    (skill.consumeTargetMarks || []).forEach(function (item) {
+      const def = Core.findMarkDef(item.id);
+      if (def) consume.push('目标全部【' + def.name + '】');
+    });
+    (skill.consumeSelfMarks || []).forEach(function (id) {
+      const def = Core.findMarkDef(id);
+      if (def) consume.push('自身全部【' + def.name + '】');
+    });
+    (skill.spendMarks || []).forEach(function (item) {
+      const def = Core.findMarkDef(item.id);
+      if (def) consume.push('【' + def.name + '】×' + item.count);
+    });
+    (skill.spendAllMarks || []).forEach(function (id) {
+      const def = Core.findMarkDef(id);
+      if (def) consume.push('自身全部【' + def.name + '】');
+    });
+    const notes = reqs.concat(consume);
+    showOverlay(
+      '<div class="modal-card detail-card skill-detail-card" style="' + charStyle(owner) + '">' +
+        '<p class="eyebrow">SKILL DETAIL</p>' +
+        '<div class="detail-skill-head"><span>' + skillTypeLabel(skill.type) + '</span><h3>' + skill.name + '</h3>' +
+          skillExtraTags(skill) + '<b>' + skillPointText(skill) + '</b></div>' +
+        '<p class="detail-subtitle">' + owner.name + ' · ' + owner.title + '</p>' +
+        '<p class="detail-skill-brief">' + skill.brief + '</p>' +
+        '<div class="detail-skill-desc">' + skill.descHtml + '</div>' +
+        (notes.length ? '<p class="detail-note">' + notes.join(' · ') + '</p>' : '') +
+        '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
+      '</div>',
+      'modal-backdrop detail-backdrop'
+    );
+  }
+
+  function openPassiveInfo(side) {
+    const battle = App.battle;
+    if (!battle) return;
+    const fighter = side === 'player' ? battle.player : battle.enemy;
+    const passive = fighter.char.passive;
+    if (!passive) return;
+    Sound.click();
+    showOverlay(
+      '<div class="modal-card detail-card passive-detail-card" style="' + charStyle(fighter.char) + '">' +
+        '<p class="eyebrow">PASSIVE DETAIL</p>' +
+        '<h3>' + passive.name + '</h3>' +
+        '<p class="detail-subtitle">' + fighter.name + '</p>' +
+        '<div class="detail-skill-desc">' + passive.descHtml + '</div>' +
+        '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
+      '</div>',
+      'modal-backdrop detail-backdrop'
+    );
+  }
+
+  function openMarkInfo(markId) {
+    const def = Core.findMarkDef(markId);
+    if (!def) return;
+    Sound.click();
+    showOverlay(
+      '<div class="modal-card detail-card mark-detail-card">' +
+        '<p class="eyebrow">MARK DETAIL</p>' +
+        '<div class="detail-mark-row is-large"><span class="detail-mark-glyph" style="--mark-color:' + def.color + '">' + def.glyph + '</span>' +
+          '<div><h3>' + def.name + '</h3><p class="detail-subtitle">' + (def.target === 'self' ? '自身印记' : '目标印记') + ' · ' + markLimitText(def) + '</p></div></div>' +
+        '<div class="detail-skill-desc">' + def.descHtml + '</div>' +
+        '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
+      '</div>',
+      'modal-backdrop detail-backdrop'
+    );
+  }
+
+  function openTagInfo() {
+    const battle = App.battle;
+    if (!battle || !battle.tag) return;
+    const tag = battle.tag;
+    Sound.click();
+    showOverlay(
+      '<div class="modal-card detail-card tag-detail-card tone-' + tag.tone + '">' +
+        '<p class="eyebrow">SIGN DETAIL</p>' +
+        '<div class="detail-tag-seal">' + tag.name + '</div>' +
+        '<h3>' + tag.name + '签</h3>' +
+        '<div class="detail-skill-desc">' + tag.effectHtml + '</div>' +
+        '<p class="detail-flavor">' + tag.flavor + '</p>' +
+        '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
+      '</div>',
+      'modal-backdrop detail-backdrop'
+    );
   }
 
   function updateBattleLog() {
@@ -1387,10 +1567,10 @@
       const chaos = battle.chaos.player || 0;
       const threshold = Core.CHAOS_THRESHOLD || 12;
       if (!usable.length) {
-        hint.textContent = '没有可发动的招式，本回合将自动结束；基础点最多继承 2 点，继承点继续保留。';
+        hint.textContent = '没有可发动的招式（可能是点数不足、冷却中或印记不足），本回合将自动结束。';
       } else {
-        hint.textContent = '行动点 ' + battle.pools.player + '；混沌 ' + chaos + ' / ' + threshold +
-          '（每消耗 1 点 +1）；同技能重复使用费用递增。';
+        hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效，不保留）；混沌 ' + chaos + ' / ' + threshold +
+          '（每消耗 1 点 +1）；技能冷却与印记条件可在技能栏查看。';
       }
     } else {
       hint.textContent = '准备中…';
@@ -1420,6 +1600,14 @@
         App.inputLocked = false;
         showResult();
       }, 1100);
+      return;
+    }
+    if (event.forceEndTurn) {
+      later(function () {
+        App.inputLocked = false;
+        updateBattleUI();
+        endPlayerTurn(true);
+      }, 900);
       return;
     }
     later(function () {
@@ -1520,6 +1708,10 @@
         later(showResult, 1150);
         return;
       }
+      if (event.forceEndTurn) {
+        later(finishEnemyTurn, 900);
+        return;
+      }
       const remaining = Core.getAvailableSkills(current, 'enemy');
       if (remaining.length === 0) {
         later(finishEnemyTurn, 900);
@@ -1580,7 +1772,7 @@
 
     const damageLayer = $('#damage-layer');
     const hitCount = event.hits ? event.hits.length : 1;
-    const totalShown = Math.min(hitCount, 4);
+    const totalShown = Math.min(hitCount, 6);
     for (let i = 0; i < totalShown; i += 1) {
       const hit = event.hits[i];
       spawnDamageNumber(damageLayer, hit.damage, targetSide, hit.crit, i * 80, hitCount > 1 ? '第 ' + (i + 1) + ' 段' : '');
@@ -1590,11 +1782,8 @@
         spawnHealNumber(damageLayer, event.heal, event.side);
       }, 220);
     }
-    if (event.lowHpBonusApplied) {
-      spawnCombatTag(arena, '血月增伤', event.side === 'player' ? 'player' : 'enemy');
-    }
-    if (event.forcedCrit) {
-      spawnCombatTag(arena, '首击暴击', event.side === 'player' ? 'player' : 'enemy');
+    if (event.flagApplied) {
+      spawnCombatTag(arena, '旗令增伤', event.side === 'player' ? 'player' : 'enemy');
     }
     if (event.marksConsumed > 0) {
       spawnCombatTag(arena, '印记引爆 ×' + event.marksConsumed, event.side === 'player' ? 'player' : 'enemy');
@@ -1770,7 +1959,7 @@
         '<div class="result-stats">' +
           '<div><span>你的总伤害</span><strong>' + stats.playerDamage + '</strong></div>' +
           '<div><span>你的回复量</span><strong>' + stats.playerHealing + '</strong></div>' +
-          '<div><span>暴击次数</span><strong>' + stats.crits + '</strong></div>' +
+          '<div><span>混沌涌动</span><strong>' + stats.chaosEffects + ' 次</strong></div>' +
           '<div><span>本局签运</span><strong class="result-tag-name">' + battle.tag.name + '</strong></div>' +
         '</div>' +
         ladderHtml +
@@ -1779,7 +1968,7 @@
           '<button class="primary-button" id="result-again" type="button"><span>再战一局</span><small>' + (App.mode === 'ladder' ? '继续天梯' : '重新选择角色') + '</small></button>' +
           '<button class="ghost-button result-home" id="result-home" type="button">返回主页</button>' +
         '</div>' +
-        '<p class="result-footnote">签运只影响你 · 所有数值已保留到整数</p>' +
+        '<p class="result-footnote">签运只影响你 · 伤害与回复一律向上取整 · 行动点不跨回合保留</p>' +
       '</div>',
       'result-backdrop'
     );
@@ -2001,14 +2190,14 @@
         '<p class="eyebrow">HOW TO PLAY</p>' +
         '<h3>六道签华 · 玩法速览</h3>' +
         '<div class="guide-scroll">' +
-          '<div class="guide-step"><b>01</b><div><strong>模式与选角</strong><p>战斗分为不计段位的普通对战和累计星数的天梯赛。你和人机各选一名角色；五名角色各有被动、普通攻击、强化技、终结技与 1—2 种专属印记。</p></div></div>' +
+          '<div class="guide-step"><b>01</b><div><strong>模式与选角</strong><p>战斗分为不计段位的普通对战和累计星数的天梯赛。你和人机各选一名角色；五名角色的属性只有生命值（均为 100），各自拥有核心被动、普通技能、强化技能、终结技与专属印记。</p></div></div>' +
           '<div class="guide-step"><b>02</b><div><strong>掷骰入局</strong><p>六条路线各有 25 个隐藏点数。掷出 1–6 点，对应踏上第 1–6 条路线；双方路线随即展示 5 秒。</p></div></div>' +
-          '<div class="guide-step"><b>03</b><div><strong>开局抽签</strong><p>大吉、吉、平、凶、大凶，效果只对你生效并持续整局。签运会改变每格点数、最终伤害，以及混沌增益/减益的出现概率。</p></div></div>' +
-          '<div class="guide-step"><b>04</b><div><strong>回合对决</strong><p>每回合比较双方当前格子的初始点数，点数大者先手。先消耗基础点，再消耗继承点；基础点未用最多继承 2 点，继承点单独延续。同一技能重复使用费用递增。技能命中会叠加或引爆角色专属印记。</p></div></div>' +
+          '<div class="guide-step"><b>03</b><div><strong>开局抽签</strong><p>大吉、吉、平、凶、大凶，效果只对你生效并持续整局。签运会改变每格点数、你造成的伤害，以及混沌增益/减益的出现概率。</p></div></div>' +
+          '<div class="guide-step"><b>04</b><div><strong>回合对决</strong><p>每回合比较双方当前格子的初始点数，点数大者先手。本回合获得的行动点只在本回合有效，不会保留到下一回合；技能按类型消耗点数与印记，终结技有冷却，单回合最多行动 8 次。</p></div></div>' +
           '<div class="guide-step"><b>05</b><div><strong>混沌涌动</strong><p>每消耗 1 点行动点，自己获得 1 点混沌值。混沌值达到 12 时，随机获得一个只作用于自己的增益或减益，然后重新积累。双方都有这套机制；点击战斗 HUD 中的「混沌」可查看当前效果。</p></div></div>' +
           '<div class="guide-step"><b>06</b><div><strong>胜负</strong><p>将对手生命降至 0 即获胜；生命归零或投降则失败；走完 25 回合双方存活为平局。天梯赛会按胜负与连胜结算段位星数。</p></div></div>' +
-          '<div class="guide-tags"><span class="sign-chip sign-gold">大吉 · 每格+2 / 终伤+30% / 混沌增益+30%（相对）</span><span class="sign-chip sign-jade">吉 · 终伤+15% / 混沌增益+10%（相对）</span><span class="sign-chip sign-ink">平 · 无加成</span><span class="sign-chip sign-amber">凶 · 受伤+10% / 混沌减益+5%（相对）</span><span class="sign-chip sign-crimson">大凶 · 受伤+30% / 混沌减益+10%（相对）</span></div>' +
-          '<p class="guide-note">当前全局伤害系数为 0.72，混沌达到 12 点触发；详细规则与角色数值请查看游戏目录旁的「规则」文件夹。</p>' +
+          '<div class="guide-tags"><span class="sign-chip sign-gold">大吉 · 每格+2 / 伤害+30% / 混沌增益+30%（相对）</span><span class="sign-chip sign-jade">吉 · 伤害+15% / 混沌增益+10%（相对）</span><span class="sign-chip sign-ink">平 · 无加成</span><span class="sign-chip sign-amber">凶 · 受伤+10% / 混沌减益+5%（相对）</span><span class="sign-chip sign-crimson">大凶 · 受伤+30% / 混沌减益+10%（相对）</span></div>' +
+          '<p class="guide-note">混沌达到 12 点触发；所有带小数的数值一律向个位进一（向上取整）。详细规则与角色数值请查看游戏目录旁的「规则」文件夹。</p>' +
         '</div>' +
         '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>开始对弈</span></button></div>' +
       '</div>',
@@ -2054,6 +2243,13 @@
     $('#confirm-character').addEventListener('click', confirmCharacter);
     $('#roll-dice').addEventListener('click', rollDice);
     $('#skill-bar').addEventListener('click', function (event) {
+      const info = event.target.closest('[data-skill-info]');
+      if (info) {
+        event.preventDefault();
+        event.stopPropagation();
+        openSkillInfo(info.getAttribute('data-skill-info'));
+        return;
+      }
       const button = event.target.closest('[data-skill-id]');
       if (button && !button.disabled) onSkillClick(button.getAttribute('data-skill-id'));
     });
@@ -2066,7 +2262,23 @@
     $('#battle-sound-toggle').addEventListener('click', toggleSound);
     document.addEventListener('click', function (event) {
       const chaosBadge = event.target.closest('[data-chaos-side]');
-      if (chaosBadge && App.battle) openChaosPanel(chaosBadge.getAttribute('data-chaos-side'));
+      if (chaosBadge && App.battle) {
+        openChaosPanel(chaosBadge.getAttribute('data-chaos-side'));
+        return;
+      }
+      const markChip = event.target.closest('[data-mark-id]');
+      if (markChip) {
+        openMarkInfo(markChip.getAttribute('data-mark-id'));
+        return;
+      }
+      const passiveChip = event.target.closest('#player-passive-chip, #enemy-passive-chip');
+      if (passiveChip && App.battle) {
+        openPassiveInfo(passiveChip.id.indexOf('player') === 0 ? 'player' : 'enemy');
+        return;
+      }
+      if (event.target.closest('#battle-tag-banner, #tag-detail-card')) {
+        if (App.battle && App.battle.tag) openTagInfo();
+      }
     });
 
     document.addEventListener('pointerdown', function once() {

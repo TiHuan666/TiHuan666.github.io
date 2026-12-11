@@ -9,10 +9,9 @@
 
   const ROUTE_LENGTH = DATA.ROUTE_LENGTH;
   const DEFAULT_MAX_ROUNDS = ROUTE_LENGTH;
-  const MIN_ACTION_COST = 2;
+  const MIN_ACTION_COST = 1;
   const CHAOS_THRESHOLD = DATA.CHAOS_THRESHOLD || 12;
-  /** 全局伤害系数：让对局节奏更长，同时保留技能倍率展示数值。 */
-  const DAMAGE_SCALE = 0.72;
+  const UNLIMITED_MARK_MAX = 999;
 
   const hasMathRandom = typeof Math !== 'undefined' && typeof Math.random === 'function';
   const defaultRng = hasMathRandom ? function () { return Math.random(); } : createRng(Date.now());
@@ -36,8 +35,10 @@
     return Math.max(min, Math.min(max, value));
   }
 
-  function roundInt(value) {
-    return Math.round(value);
+  /** 所有带小数的数值一律向个位进一（向上取整），不再四舍五入。 */
+  function ceilInt(value) {
+    if (!isFinite(value)) return 0;
+    return Math.max(0, Math.ceil(value - 1e-9));
   }
 
   function shuffle(list, rng) {
@@ -63,8 +64,7 @@
 
   /** 六条路线共用同一组 25 个点数，分别洗牌。 */
   function generateRoutes(rng) {
-    const source = defaultRng;
-    const random = rng || source;
+    const random = rng || defaultRng;
     const pool = [];
     for (let i = 0; i < ROUTE_LENGTH; i += 1) {
       pool.push(randomInt(random, 1, 12));
@@ -85,13 +85,72 @@
     return Math.max(0, initial + mod);
   }
 
+  function stripHtml(html) {
+    return String(html || '').replace(/<[^>]*>/g, '');
+  }
+
+  function sideLabel(side) {
+    return side === 'player' ? '你' : '对手';
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 印记                                                                */
+  /* ------------------------------------------------------------------ */
+
   function makeMarks(character) {
     const marks = {};
     (character.marks || []).forEach(function (mark) {
-      marks[mark.id] = 0;
+      marks[mark.id] = mark.startingValue || 0;
     });
     return marks;
   }
+
+  function getMarkDef(character, markId) {
+    return (character.marks || []).find(function (mark) { return mark.id === markId; }) || null;
+  }
+
+  function findMarkDef(markId) {
+    for (let i = 0; i < DATA.CHARACTERS.length; i += 1) {
+      const def = getMarkDef(DATA.CHARACTERS[i], markId);
+      if (def) return def;
+    }
+    return null;
+  }
+
+  function getMark(fighter, markId) {
+    if (!fighter || !fighter.marks) return 0;
+    return fighter.marks[markId] || 0;
+  }
+
+  function maxOfMark(def) {
+    if (!def) return UNLIMITED_MARK_MAX;
+    if (def.unlimited) return UNLIMITED_MARK_MAX;
+    return typeof def.max === 'number' ? def.max : 3;
+  }
+
+  function setMark(fighter, markId, value, markDef) {
+    if (!fighter || !fighter.marks) return 0;
+    const def = markDef || findMarkDef(markId);
+    const max = maxOfMark(def);
+    fighter.marks[markId] = clamp(Math.round(value), 0, max);
+    return fighter.marks[markId];
+  }
+
+  function addMark(fighter, markId, count, markDef) {
+    const def = markDef || findMarkDef(markId);
+    if (!def) return 0;
+    const before = getMark(fighter, markId);
+    const after = setMark(fighter, markId, before + count, def);
+    return after - before;
+  }
+
+  function markHolder(actor, target, markDef) {
+    return markDef && markDef.target === 'self' ? actor : target;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 战斗状态                                                            */
+  /* ------------------------------------------------------------------ */
 
   function makeFighter(side, character, route) {
     return {
@@ -103,12 +162,14 @@
       color: character.color,
       maxHp: character.stats.hp,
       hp: character.stats.hp,
-      atk: character.stats.atk,
-      critRate: character.stats.critRate,
-      critDmg: character.stats.critDmg,
       route: route.slice(),
-      firstAttackUsed: false,
-      marks: makeMarks(character)
+      marks: makeMarks(character),
+      flags: {
+        substitutionUsed: false,
+        timeBulletUsed: false,
+        altUlt: false
+      },
+      immuneRound: null
     };
   }
 
@@ -144,14 +205,18 @@
       phase: 'ready',
       turn: null,
       acted: { player: false, enemy: false },
+      uses: { player: {}, enemy: {} },
       basePools: { player: 0, enemy: 0 },
       inheritPools: { player: 0, enemy: 0 },
       pools: { player: 0, enemy: 0 },
       carry: { player: 0, enemy: 0 },
-      uses: { player: {}, enemy: {} },
+      cooldowns: { player: {}, enemy: {} },
+      skipTurns: { player: 0, enemy: 0 },
+      permSkillDmg: { player: 0, enemy: 0 },
       chaos: { player: 0, enemy: 0 },
       effects: { player: [], enemy: [] },
       shields: { player: 0, enemy: 0 },
+      pendingForcedEnd: false,
       winner: null,
       result: null,
       logs: [],
@@ -171,16 +236,8 @@
     return state;
   }
 
-  function stripHtml(html) {
-    return String(html || '').replace(/<[^>]*>/g, '');
-  }
-
   function fighterName(state, side) {
     return side === 'player' ? state.player.name : state.enemy.name;
-  }
-
-  function sideLabel(side) {
-    return side === 'player' ? '你' : '对手';
   }
 
   function roundNumber(state) {
@@ -193,44 +250,41 @@
       text: text,
       tone: tone || 'system'
     });
-    if (state.logs.length > 100) state.logs.shift();
+    if (state.logs.length > 120) state.logs.shift();
   }
 
-  function getMarkDef(character, markId) {
-    return (character.marks || []).find(function (mark) { return mark.id === markId; }) || null;
+  /* ------------------------------------------------------------------ */
+  /* 混沌效果                                                            */
+  /* ------------------------------------------------------------------ */
+
+  /** 持续型效果：startRound 为生效起点，duration 个回合内有效。 */
+  function addEffect(state, side, def) {
+    const eff = def.effect || {};
+    const roundNo = state.round ? state.round.number : 1;
+    const timing = eff.timing === 'next' ? 1 : 0;
+    const effect = {
+      defId: def.id,
+      kind: def.kind,
+      name: def.name,
+      glyph: def.glyph,
+      descHtml: def.descHtml,
+      effect: Object.assign({}, eff),
+      startRound: roundNo + timing,
+      duration: typeof eff.duration === 'number' ? eff.duration : null,
+      uses: (eff.type === 'nextDamage' || eff.type === 'nextTypeDamage') ? 1 : null
+    };
+    state.effects[side].push(effect);
+    return effect;
   }
 
-  function findMarkDef(markId) {
-    for (let i = 0; i < DATA.CHARACTERS.length; i += 1) {
-      const def = getMarkDef(DATA.CHARACTERS[i], markId);
-      if (def) return def;
+  function isEffectActive(state, effect) {
+    if (!effect) return false;
+    const roundNo = state.round ? state.round.number : 1;
+    if (effect.duration != null) {
+      return roundNo >= effect.startRound && roundNo < effect.startRound + effect.duration;
     }
-    return null;
-  }
-
-  function getMark(fighter, markId) {
-    if (!fighter || !fighter.marks) return 0;
-    return fighter.marks[markId] || 0;
-  }
-
-  function setMark(fighter, markId, value, maxValue) {
-    if (!fighter || !fighter.marks) return 0;
-    const def = getMarkDef(fighter.char, markId);
-    const max = maxValue || (def ? def.max : 3);
-    fighter.marks[markId] = clamp(Math.round(value), 0, max);
-    return fighter.marks[markId];
-  }
-
-  function addMark(fighter, markId, count, markDef) {
-    const def = markDef || getMarkDef(fighter.char, markId);
-    if (!def) return 0;
-    const before = getMark(fighter, markId);
-    const after = setMark(fighter, markId, before + count, def.max);
-    return after - before;
-  }
-
-  function markHolder(actor, target, markDef) {
-    return markDef && markDef.target === 'self' ? actor : target;
+    if (effect.uses != null) return effect.uses > 0;
+    return true;
   }
 
   function getActiveEffects(state, side) {
@@ -240,18 +294,11 @@
     });
   }
 
-  function isEffectActive(state, effect) {
-    if (!effect) return false;
-    if (effect.expiresAt != null && state.round && state.round.number > effect.expiresAt) return false;
-    if (effect.uses != null && effect.uses <= 0) return false;
-    return true;
-  }
-
   function cleanupEffects(state) {
     if (!state || !state.effects) return;
     ['player', 'enemy'].forEach(function (side) {
       state.effects[side] = state.effects[side].filter(function (effect) {
-        return isEffectActive(state, effect) || effect.expiresAt == null;
+        return isEffectActive(state, effect);
       });
     });
   }
@@ -261,9 +308,6 @@
     getActiveEffects(state, side).forEach(function (effect) {
       if (!effect.effect || effect.effect.type !== 'stat') return;
       if (effect.effect.stat === stat) total += effect.effect.value || 0;
-      if (effect.effect.stat === 'mixed' && (stat === 'atkPct' || stat === 'dmgTaken')) {
-        total += effect.effect.value || 0;
-      }
     });
     return total;
   }
@@ -276,33 +320,31 @@
     return total;
   }
 
+  function getNextTypeBonus(state, side, skillType) {
+    let total = 0;
+    getActiveEffects(state, side).forEach(function (effect) {
+      if (!effect.effect || effect.effect.type !== 'nextTypeDamage') return;
+      total += effect.effect[skillType] || 0;
+    });
+    return total;
+  }
+
   function consumeEffectsOfType(state, side, type) {
     if (!state || !state.effects) return 0;
+    const before = state.effects[side].length;
     state.effects[side] = state.effects[side].filter(function (effect) {
       return !(effect.effect && effect.effect.type === type);
     });
-    return 1;
+    return before - state.effects[side].length;
   }
 
-  function addEffect(state, side, def) {
-    const effect = {
-      defId: def.id,
-      kind: def.kind,
-      name: def.name,
-      glyph: def.glyph,
-      descHtml: def.descHtml,
-      effect: Object.assign({}, def.effect),
-      expiresAt: null,
-      uses: null
-    };
-    if (def.effect.duration) {
-      effect.expiresAt = (state.round ? state.round.number : 1) + def.effect.duration - 1;
+  function effectRemainingText(state, effect) {
+    const roundNo = state.round ? state.round.number : 1;
+    if (effect.duration != null) {
+      return '剩 ' + Math.max(1, effect.startRound + effect.duration - roundNo) + ' 回合';
     }
-    if (def.effect.type === 'nextDamage' || def.effect.type === 'nextCost') {
-      effect.uses = 1;
-    }
-    state.effects[side].push(effect);
-    return effect;
+    if (effect.uses != null) return '下一次技能';
+    return '';
   }
 
   function getHealingMultiplier(state, side) {
@@ -310,10 +352,11 @@
   }
 
   function applyHealing(state, actor, rawAmount, source) {
-    if (!actor || rawAmount <= 0) return 0;
-    const multiplied = roundInt(rawAmount * getHealingMultiplier(state, actor.side));
+    if (!actor || rawAmount <= 0 || actor.hp <= 0) return 0;
+    const amount = ceilInt(rawAmount * getHealingMultiplier(state, actor.side));
+    if (amount <= 0) return 0;
     const before = actor.hp;
-    actor.hp = Math.min(actor.maxHp, actor.hp + multiplied);
+    actor.hp = Math.min(actor.maxHp, actor.hp + amount);
     const healed = actor.hp - before;
     if (healed > 0) {
       if (actor.side === 'player') state.stats.playerHealing += healed;
@@ -326,18 +369,11 @@
   }
 
   function removePoints(state, side, amount) {
-    if (!state || !state.basePools) return 0;
-    let left = Math.max(0, amount);
-    const base = state.basePools[side] || 0;
-    const takeBase = Math.min(base, left);
-    state.basePools[side] = base - takeBase;
-    left -= takeBase;
-    const inherit = state.inheritPools[side] || 0;
-    const takeInherit = Math.min(inherit, left);
-    state.inheritPools[side] = inherit - takeInherit;
-    left -= takeInherit;
-    state.pools[side] = state.basePools[side] + state.inheritPools[side];
-    return amount - left;
+    const have = state.pools[side] || 0;
+    const lost = Math.min(have, Math.max(0, amount));
+    state.pools[side] = have - lost;
+    state.basePools[side] = state.pools[side];
+    return lost;
   }
 
   function getChaosBuffChance(state, side) {
@@ -353,36 +389,51 @@
     return clamp(chance, 0.05, 0.95);
   }
 
+  function resetUltimateCooldowns(state, side) {
+    const actor = side === 'player' ? state.player : state.enemy;
+    (actor.char.skills || []).forEach(function (skill) {
+      if (skill.type === 'ultimate') state.cooldowns[side][skill.id] = 0;
+    });
+  }
+
+  function cleanseDebuffs(state, side) {
+    const active = getActiveEffects(state, side);
+    const debuffs = active.filter(function (effect) { return effect.kind === 'debuff'; });
+    if (!debuffs.length) return 0;
+    state.effects[side] = state.effects[side].filter(function (effect) {
+      return debuffs.indexOf(effect) === -1;
+    });
+    return debuffs.length;
+  }
+
   function applyChaosEffect(state, side, def) {
     const actor = side === 'player' ? state.player : state.enemy;
     const effect = def.effect;
     let detail = '';
+    let persistent = false;
+
     if (effect.type === 'heal') {
-      const healed = applyHealing(state, actor, roundInt(actor.maxHp * effect.value), null);
+      const healed = applyHealing(state, actor, ceilInt(actor.maxHp * effect.value), null);
       detail = '回复 ' + healed + ' 点生命';
     } else if (effect.type === 'points') {
-      state.basePools[side] += effect.value;
-      state.pools[side] = state.basePools[side] + state.inheritPools[side];
+      state.pools[side] = (state.pools[side] || 0) + effect.value;
+      state.basePools[side] = state.pools[side];
       detail = '获得 ' + effect.value + ' 点行动点';
     } else if (effect.type === 'shield') {
-      const shield = roundInt(actor.maxHp * effect.value);
+      const shield = ceilInt(actor.maxHp * effect.value);
       state.shields[side] += shield;
       detail = '获得 ' + shield + ' 点护盾';
-    } else if (effect.type === 'cleanse') {
-      const debuffs = state.effects[side].filter(function (item) {
-        return item.kind === 'debuff' && isEffectActive(state, item);
-      });
-      if (debuffs.length) {
-        const remove = debuffs[0];
-        state.effects[side] = state.effects[side].filter(function (item) { return item !== remove; });
-        detail = '清除了「' + remove.name + '」';
-      } else {
-        const healed = applyHealing(state, actor, roundInt(actor.maxHp * 0.08), null);
-        detail = '没有负面效果，改为回复 ' + healed + ' 点生命';
-      }
     } else if (effect.type === 'drainPoints') {
       const lost = removePoints(state, side, effect.value);
       detail = '失去 ' + lost + ' 点行动点';
+    } else if (effect.type === 'cleanse') {
+      const removed = cleanseDebuffs(state, side);
+      if (removed > 0) {
+        detail = '清除了 ' + removed + ' 个负面效果';
+      } else {
+        const healed = applyHealing(state, actor, ceilInt(actor.maxHp * 0.10), null);
+        detail = '没有负面效果，改为回复 ' + healed + ' 点生命';
+      }
     } else if (effect.type === 'breakShield') {
       if (state.shields[side] > 0) {
         const broken = state.shields[side];
@@ -399,15 +450,35 @@
         };
         addEffect(state, side, fallback);
         detail = '没有护盾，转而获得 3 回合易伤';
+        persistent = true;
       }
+    } else if (effect.type === 'resetCooldown') {
+      resetUltimateCooldowns(state, side);
+      detail = '终结技冷却已清除';
+    } else if (effect.type === 'skipTurn') {
+      state.skipTurns[side] = (state.skipTurns[side] || 0) + 1;
+      state.pendingForcedEnd = true;
+      addEffect(state, side, {
+        id: def.id,
+        kind: def.kind,
+        name: def.name,
+        glyph: def.glyph,
+        descHtml: def.descHtml,
+        effect: { type: 'skipTurn', duration: 2 }
+      });
+      detail = '当前回合立即结束，下回合无法行动';
+      persistent = true;
     } else {
       addEffect(state, side, def);
-      if (effect.type === 'nextDamage' || effect.type === 'nextCost') {
-        detail = '下一次技能生效';
-      } else {
-        detail = '持续 ' + effect.duration + ' 回合';
-      }
+      persistent = true;
+      if (effect.type === 'stat') detail = '持续 ' + effect.duration + ' 回合';
+      else if (effect.type === 'cellPoints') detail = '格子点数 ' + (effect.value > 0 ? '+' : '') + effect.value + '，持续 ' + effect.duration + ' 回合';
+      else if (effect.type === 'skillCost') detail = '技能费用 ' + (effect.value > 0 ? '+' : '') + effect.value + '，持续 ' + effect.duration + ' 回合';
+      else if (effect.type === 'normalCostMult') detail = '普通技能费用 ×' + effect.value + '，持续 ' + effect.duration + ' 回合';
+      else if (effect.type === 'nextDamage' || effect.type === 'nextTypeDamage') detail = '下一次技能生效';
+      else detail = '持续 ' + (effect.duration || 1) + ' 回合';
     }
+
     state.stats.chaosEffects += 1;
     pushLog(
       state,
@@ -443,6 +514,177 @@
     return state && state.shields ? (state.shields[side] || 0) : 0;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 伤害 / 免死被动                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function tryTimeBullet(state, fighter) {
+    const passive = fighter.char.passive;
+    if (!passive || passive.type !== 'timeBullet') return false;
+    if (passive.once !== false && fighter.flags.timeBulletUsed) return false;
+    const need = typeof passive.threshold === 'number' ? passive.threshold : 10;
+    const consume = typeof passive.consume === 'number' ? passive.consume : need;
+    if (getMark(fighter, 'clockbullet') < need) return false;
+    fighter.flags.timeBulletUsed = true;
+    setMark(fighter, 'clockbullet', getMark(fighter, 'clockbullet') - consume);
+    const healPct = typeof passive.healPct === 'number' ? passive.healPct : 0.25;
+    const healed = applyHealing(state, fighter, ceilInt(fighter.maxHp * healPct), '刻刻帝');
+    pushLog(
+      state,
+      sideLabel(fighter.side) + '的【刻刻帝】吞下了致命一击：消耗 ' + consume + ' 层【时之弹】，回复 ' + healed + ' 点生命（整场仅一次）。',
+      'buff'
+    );
+    return true;
+  }
+
+  function trySubstitution(state, fighter) {
+    const passive = fighter.char.passive;
+    if (!passive || passive.type !== 'substitution') return false;
+    if (fighter.flags.substitutionUsed) return false;
+    fighter.flags.substitutionUsed = true;
+    pushLog(state, sideLabel(fighter.side) + '发动【替身之术】：免疫该次伤害，且本回合不再受到任何伤害。', 'buff');
+    return true;
+  }
+
+  function applyOnTakingDamage(state, fighter) {
+    (fighter.char.marks || []).forEach(function (def) {
+      const spec = def.onTakingDamage;
+      if (!spec) return;
+      if (getMark(fighter, def.id) < (spec.consume || 1)) return;
+      setMark(fighter, def.id, getMark(fighter, def.id) - (spec.consume || 1));
+      if (spec.skillDamage) state.permSkillDmg[fighter.side] += spec.skillDamage;
+      pushLog(
+        state,
+        sideLabel(fighter.side) + '消耗 1 层【' + def.name + '】：所有技能伤害永久 +' + spec.skillDamage + '（当前 +' + state.permSkillDmg[fighter.side] + '）。',
+        'buff'
+      );
+    });
+  }
+
+  /**
+   * 结算一次伤害。返回 { damage, absorbed, blocked, protectedKind, killed }。
+   * 护盾优先吸收，再判定免死被动，最后扣血并触发受击类印记。
+   */
+  function applyDamage(state, attackerSide, target, rawAmount) {
+    const out = {
+      damage: 0,
+      absorbed: 0,
+      blocked: false,
+      protectedKind: null,
+      killed: false,
+      targetHpBefore: target.hp
+    };
+    const amountIn = Math.max(0, Math.round(rawAmount || 0));
+    if (amountIn <= 0 || state.phase === 'finished') return out;
+
+    if (target.immuneRound != null && state.round && target.immuneRound >= state.round.number) {
+      out.blocked = true;
+      out.protectedKind = 'immune';
+      return out;
+    }
+
+    let amount = amountIn;
+    const shield = state.shields[target.side] || 0;
+    if (shield > 0) {
+      const absorbed = Math.min(shield, amount);
+      state.shields[target.side] = shield - absorbed;
+      amount -= absorbed;
+      out.absorbed = absorbed;
+    }
+    if (amount <= 0) return out;
+
+    if (amount >= target.hp) {
+      if (tryTimeBullet(state, target)) {
+        out.blocked = true;
+        out.protectedKind = 'timeBullet';
+        return out;
+      }
+      if (trySubstitution(state, target)) {
+        target.immuneRound = state.round ? state.round.number : null;
+        out.blocked = true;
+        out.protectedKind = 'substitution';
+        return out;
+      }
+    }
+
+    target.hp = Math.max(0, target.hp - amount);
+    out.damage = amount;
+    if (attackerSide === 'player') state.stats.playerDamage += amount;
+    else state.stats.enemyDamage += amount;
+    applyOnTakingDamage(state, target);
+    if (target.hp <= 0) out.killed = true;
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 回合流转                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function applyRoundStartMarks(state, side) {
+    const fighter = side === 'player' ? state.player : state.enemy;
+    if (!fighter || fighter.hp <= 0) return;
+    const points = state.basePools[side] || 0;
+    (fighter.char.marks || []).forEach(function (def) {
+      if (!def.gainAtPoints) return;
+      if (points < def.gainAtPoints.min) return;
+      const gained = addMark(fighter, def.id, def.gainAtPoints.count || 1, def);
+      if (gained > 0) {
+        pushLog(
+          state,
+          sideLabel(side) + '的格子点数达到 ' + def.gainAtPoints.min + '，获得 ' + gained + ' 层【' + def.name + '】（' + getMark(fighter, def.id) + ' 层）。',
+          'buff'
+        );
+      }
+    });
+  }
+
+  function applyRoundEndMarks(state) {
+    const sides = ['player', 'enemy'];
+    for (let s = 0; s < sides.length; s += 1) {
+      const side = sides[s];
+      const holder = side === 'player' ? state.player : state.enemy;
+      const opponent = side === 'player' ? state.enemy : state.player;
+      const markIds = Object.keys(holder.marks || {});
+      for (let i = 0; i < markIds.length; i += 1) {
+        const markId = markIds[i];
+        const count = holder.marks[markId] || 0;
+        if (count <= 0) continue;
+        const def = findMarkDef(markId);
+        if (!def || !def.roundEnd) continue;
+        const spec = def.roundEnd;
+        if (spec.damage) {
+          const isOnOpponent = def.target === 'enemy';
+          const attackerSide = isOnOpponent ? (side === 'player' ? 'enemy' : 'player') : side;
+          const victim = isOnOpponent ? holder : opponent;
+          const res = applyDamage(state, attackerSide, victim, spec.damage * count);
+          pushLog(
+            state,
+            '回合结束：【' + def.name + '】×' + count + ' 对' + sideLabel(victim.side) +
+              '造成 ' + (res.damage || 0) + ' 点伤害' + (res.absorbed ? '（护盾吸收 ' + res.absorbed + '）' : '') + '。',
+            'debuff'
+          );
+          if (victim.hp <= 0) {
+            finishBattle(state, attackerSide, 'ko');
+            return true;
+          }
+        }
+        if (spec.heal && holder.hp > 0) {
+          applyHealing(state, holder, spec.heal * count, def.name + '·回合结束');
+        }
+      }
+    }
+    return false;
+  }
+
+  function cellPointsFor(state, side, initial) {
+    const tagMod = side === 'player' && state.tag ? (state.tag.cellMod || 0) : 0;
+    let points = initial + tagMod;
+    getActiveEffects(state, side).forEach(function (effect) {
+      if (effect.effect && effect.effect.type === 'cellPoints') points += effect.effect.value || 0;
+    });
+    return Math.max(0, Math.round(points));
+  }
+
   function startNextRound(state) {
     if (state.phase === 'finished') return null;
     const nextIndex = state.roundIndex + 1;
@@ -452,24 +694,20 @@
     }
 
     state.roundIndex = nextIndex;
+    state.round = { index: nextIndex, number: nextIndex + 1 };
     cleanupEffects(state);
+
     const playerInitial = state.player.route[nextIndex];
     const enemyInitial = state.enemy.route[nextIndex];
-    const playerCellPoints = effectiveCellPoints(playerInitial, state.tag);
-    const enemyCellPoints = effectiveCellPoints(enemyInitial, null);
-    const playerCarry = state.carry.player || 0;
-    const enemyCarry = state.carry.enemy || 0;
-    const playerPoints = playerCellPoints + playerCarry;
-    const enemyPoints = enemyCellPoints + enemyCarry;
+    const playerCellPoints = cellPointsFor(state, 'player', playerInitial);
+    const enemyCellPoints = cellPointsFor(state, 'enemy', enemyInitial);
 
     let first;
     let tie = false;
-    // 先手只比较“初始点数”，不受签运的格子加值影响。
-    if (playerInitial > enemyInitial) {
-      first = 'player';
-    } else if (enemyInitial > playerInitial) {
-      first = 'enemy';
-    } else {
+    // 先手只比较路线的初始点数，不受签运格子加值影响。
+    if (playerInitial > enemyInitial) first = 'player';
+    else if (enemyInitial > playerInitial) first = 'enemy';
+    else {
       tie = true;
       first = state.rng() < 0.5 ? 'player' : 'enemy';
     }
@@ -481,458 +719,94 @@
       enemyInitial: enemyInitial,
       playerCellPoints: playerCellPoints,
       enemyCellPoints: enemyCellPoints,
-      playerCarry: playerCarry,
-      enemyCarry: enemyCarry,
-      playerPoints: playerPoints,
-      enemyPoints: enemyPoints,
+      playerCarry: 0,
+      enemyCarry: 0,
+      playerPoints: playerCellPoints,
+      enemyPoints: enemyCellPoints,
       first: first,
       tie: tie
     };
     state.acted = { player: false, enemy: false };
-    state.basePools = { player: playerCellPoints, enemy: enemyCellPoints };
-    state.inheritPools = { player: playerCarry, enemy: enemyCarry };
-    state.pools = { player: playerPoints, enemy: enemyPoints };
-    state.carry = { player: 0, enemy: 0 };
     state.uses = { player: {}, enemy: {} };
+    state.basePools = { player: playerCellPoints, enemy: enemyCellPoints };
+    state.inheritPools = { player: 0, enemy: 0 };
+    state.pools = { player: playerCellPoints, enemy: enemyCellPoints };
+    state.carry = { player: 0, enemy: 0 };
     state.turn = first;
     state.phase = first;
 
+    applyRoundStartMarks(state, 'player');
+    applyRoundStartMarks(state, 'enemy');
+
     pushLog(
       state,
-      '第 ' + state.round.number + ' 回合：你 基础 ' + playerCellPoints +
-        (playerCarry ? ' + 继承 ' + playerCarry : '') +
-        ' = ' + playerPoints + ' 点 / 对手 基础 ' + enemyCellPoints +
-        (enemyCarry ? ' + 继承 ' + enemyCarry : '') +
-        ' = ' + enemyPoints + ' 点，' +
+      '第 ' + state.round.number + ' 回合：你 ' + playerCellPoints + ' 点 / 对手 ' + enemyCellPoints + ' 点（本回合有效，不保留），' +
         (first === 'player' ? '你先手' : '对手先手') + '。',
       'round'
     );
     if (tie) {
       pushLog(state, '双方初始点数相同，掷硬币决定先手：' + (first === 'player' ? '你' : '对手') + '先手。', 'system');
     }
+
+    resolveForcedSkips(state);
     return state.round;
   }
 
-  function getSkillUseCount(state, side, skill) {
-    if (!state || !state.uses || !state.uses[side]) return 0;
-    return state.uses[side][skill.id] || 0;
-  }
-
-  function getSkillCost(state, side, skill) {
-    const escalation = getSkillUseCount(state, side, skill);
-    const nextCost = getNextEffectValue(state, side, 'nextCost');
-    return Math.max(1, skill.cost + escalation + nextCost);
-  }
-
-  function getPointInfo(state, side) {
-    if (!state) return { base: 0, inherit: 0, total: 0 };
-    const base = state.basePools ? (state.basePools[side] || 0) : 0;
-    const inherit = state.inheritPools ? (state.inheritPools[side] || 0) : 0;
-    return { base: base, inherit: inherit, total: base + inherit };
-  }
-
-  function spendPoints(state, side, cost) {
-    const base = state.basePools[side] || 0;
-    const inherit = state.inheritPools[side] || 0;
-    if (base + inherit < cost) return null;
-    const fromBase = Math.min(base, cost);
-    const fromInherit = cost - fromBase;
-    state.basePools[side] = base - fromBase;
-    state.inheritPools[side] = inherit - fromInherit;
-    state.pools[side] = state.basePools[side] + state.inheritPools[side];
-    gainChaos(state, side, cost);
-    return { fromBase: fromBase, fromInherit: fromInherit };
-  }
-
-  function getSkillAvailability(state, side, skill) {
-    if (!state || state.phase === 'finished') {
-      return { ok: false, reason: 'finished', text: '对局已结束', cost: 0, baseCost: 0, useCount: 0 };
-    }
-    if (state.phase !== side) {
-      return { ok: false, reason: 'notTurn', text: '不是你的回合', cost: 0, baseCost: 0, useCount: 0 };
-    }
-    if (!skill) {
-      return { ok: false, reason: 'none', text: '技能不存在', cost: 0, baseCost: 0, useCount: 0 };
-    }
-    const useCount = getSkillUseCount(state, side, skill);
-    const cost = getSkillCost(state, side, skill);
-    if (state.pools[side] < cost) {
-      return {
-        ok: false,
-        reason: 'points',
-        text: '行动点不足',
-        cost: cost,
-        baseCost: skill.cost,
-        useCount: useCount,
-        escalation: useCount
-      };
-    }
-    return {
-      ok: true,
-      reason: '',
-      text: '可使用',
-      cost: cost,
-      baseCost: skill.cost,
-      useCount: useCount,
-      escalation: useCount
-    };
-  }
-
-  function getAvailableSkills(state, side) {
-    if (!state || state.phase !== side || state.phase === 'finished') return [];
-    const actor = side === 'player' ? state.player : state.enemy;
-    return actor.char.skills.filter(function (skill) {
-      return getSkillAvailability(state, side, skill).ok;
-    });
-  }
-
-  function currentActorTarget(state, side) {
-    return side === 'player'
-      ? { actor: state.player, target: state.enemy }
-      : { actor: state.enemy, target: state.player };
-  }
-
-  function getActionAttack(state, actor, skill) {
-    const passive = actor.char.passive;
-    let atk = actor.atk * (1 + getEffectStat(state, actor.side, 'atkPct'));
-    let lowHpAttack = false;
-    if (passive && passive.type === 'lowHpAtk' && actor.hp / actor.maxHp < passive.threshold) {
-      const bonus = typeof passive.bonus === 'number' ? passive.bonus : (passive.value || 0);
-      atk = atk * (1 + bonus);
-      lowHpAttack = true;
-    }
-    return { atk: roundInt(atk), lowHpAttack: lowHpAttack };
-  }
-
-  function hasPassive(actor, type) {
-    return !!(actor.char.passive && actor.char.passive.type === type);
-  }
-
-  function getCritDamageValue(state, actor, target) {
-    let critDmg = actor.critDmg + getEffectStat(state, actor.side, 'critDmg');
-    if (hasPassive(actor, 'timeEye') && getMark(target, 'time') > 0) {
-      critDmg += 20;
-    }
-    return critDmg;
-  }
-
-  function consumeSkillMarks(state, actor, target, skill, attack) {
-    let damage = 0;
-    let heal = 0;
-    const details = [];
-    (skill.consumeMarks || []).forEach(function (consume) {
-      const def = getMarkDef(actor.char, consume.id);
-      if (!def) return;
-      const holder = markHolder(actor, target, def);
-      const count = getMark(holder, def.id);
-      if (count <= 0) return;
-      const extraDamage = roundInt(attack.atk * (consume.damagePerStack || 0) * count);
-      const extraHeal = roundInt(actor.maxHp * (consume.healMaxHpPerStack || 0) * count);
-      damage += extraDamage;
-      heal += extraHeal;
-      setMark(holder, def.id, 0, def.max);
-      details.push({
-        id: def.id,
-        name: def.name,
-        glyph: def.glyph,
-        count: count,
-        damage: extraDamage,
-        heal: extraHeal
-      });
-    });
-    if (details.length) {
-      const text = details.map(function (item) {
-        return item.name + '×' + item.count;
-      }).join('、');
-      pushLog(state, '印记引爆：消耗 ' + text + '。', 'buff');
-    }
-    return { damage: damage, heal: heal, details: details };
-  }
-
-  function applySkillMarks(state, actor, target, skill) {
-    const added = [];
-    (skill.applyMarks || []).forEach(function (apply) {
-      const def = getMarkDef(actor.char, apply.id);
-      if (!def) return;
-      const holder = markHolder(actor, target, def);
-      if (def.target !== 'self' && holder.hp <= 0) return;
-      const increase = addMark(holder, def.id, apply.count || 1, def);
-      if (increase > 0) {
-        added.push({
-          id: def.id,
-          name: def.name,
-          glyph: def.glyph,
-          count: increase,
-          total: getMark(holder, def.id),
-          max: def.max
-        });
+  /** 处理“下回合无法行动”的失衡效果，必要时直接推进回合。 */
+  function resolveForcedSkips(state) {
+    let guard = 0;
+    while (guard < 4 && state.phase !== 'finished') {
+      guard += 1;
+      const side = state.phase;
+      if (!side || (state.skipTurns[side] || 0) <= 0) break;
+      state.skipTurns[side] -= 1;
+      state.acted[side] = true;
+      pushLog(state, sideLabel(side) + '被【失衡】牵制，本回合无法行动。', 'debuff');
+      if (state.acted.player && state.acted.enemy) {
+        endRound(state);
+        break;
       }
-    });
-    if (added.length) {
-      const text = added.map(function (item) {
-        return item.name + ' +' + item.count + '（' + item.total + '/' + item.max + '）';
-      }).join('、');
-      pushLog(state, '印记凝结：' + text + '。', 'buff');
+      const other = side === 'player' ? 'enemy' : 'player';
+      state.turn = other;
+      state.phase = other;
     }
-    return added;
   }
 
-  function performAction(state, side, skillId) {
-    if (!state || state.phase === 'finished' || state.phase !== side) return null;
-    const pair = currentActorTarget(state, side);
-    const actor = pair.actor;
-    const target = pair.target;
-    const skill = actor.char.skills.find(function (item) { return item.id === skillId; });
-    if (!skill) return null;
-    const check = getSkillAvailability(state, side, skill);
-    if (!check.ok) return null;
-
-    const cost = getSkillCost(state, side, skill);
-    const useIndex = getSkillUseCount(state, side, skill) + 1;
-    const poolBefore = state.pools[side];
-    const pointInfoBefore = getPointInfo(state, side);
-    const actorHpBefore = actor.hp;
-    const targetHpBefore = target.hp;
-    const shieldBefore = state.shields[side] || 0;
-    const targetShieldBefore = state.shields[target.side] || 0;
-    const preNextEffects = getActiveEffects(state, side).filter(function (effect) {
-      return effect.effect && (effect.effect.type === 'nextDamage' || effect.effect.type === 'nextCost');
-    });
-    const preNextDamageBonus = preNextEffects.reduce(function (sum, effect) {
-      return sum + (effect.effect.type === 'nextDamage' ? (effect.effect.value || 0) : 0);
-    }, 0);
-    const paid = spendPoints(state, side, cost);
-    if (!paid) return null;
-    state.uses[side][skill.id] = useIndex;
-    state.stats.actions += 1;
-
-    const attack = getActionAttack(state, actor, skill);
-    const forcedCrit = hasPassive(actor, 'firstCrit') && !actor.firstAttackUsed;
-    if (forcedCrit) actor.firstAttackUsed = true;
-
-    const effectCritRate = getEffectStat(state, side, 'critRate');
-    const baseCritChance = clamp(actor.critRate + (skill.critBonus || 0) + effectCritRate, 0, 100);
-    const critMultiplier = 1 + getCritDamageValue(state, actor, target) / 100;
-    let totalDamage = 0;
-    let critCount = 0;
-    const hits = [];
-
-    for (let i = 0; i < skill.hits.length; i += 1) {
-      const hit = skill.hits[i];
-      const isCrit = forcedCrit || state.rng() * 100 < baseCritChance;
-      let hitDamage = attack.atk * (hit.mult / 100);
-      if (isCrit) hitDamage *= critMultiplier;
-      const rounded = roundInt(hitDamage);
-      totalDamage += rounded;
-      if (isCrit) critCount += 1;
-      hits.push({ damage: rounded, crit: isCrit, mult: hit.mult });
+  function endRound(state) {
+    if (state.phase === 'finished') return { type: 'finished', result: state.result };
+    state.phase = 'roundEnd';
+    pushLog(state, '—— 回合结束 ——', 'system');
+    applyRoundEndMarks(state);
+    if (state.phase === 'finished') return { type: 'finished', result: state.result };
+    if (state.roundIndex + 1 >= state.maxRounds) {
+      finishBattle(state, 'draw', 'rounds');
+      return { type: 'finished', result: state.result };
     }
-
-    const consumed = consumeSkillMarks(state, actor, target, skill, attack);
-    totalDamage += consumed.damage;
-
-    let lowHpBonusApplied = false;
-    if (skill.lowHpBonus && actor.hp / actor.maxHp < skill.lowHpBonus.threshold) {
-      totalDamage = roundInt(totalDamage * (1 + skill.lowHpBonus.bonus));
-      lowHpBonusApplied = true;
-    }
-
-    const nextDamageBonus = preNextDamageBonus;
-    if (nextDamageBonus !== 0) {
-      totalDamage = Math.max(0, roundInt(totalDamage * (1 + nextDamageBonus)));
-    }
-
-    let tagDamageApplied = false;
-    if (side === 'player' && state.tag && state.tag.dmgBonus) {
-      totalDamage = roundInt(totalDamage * (1 + state.tag.dmgBonus));
-      tagDamageApplied = true;
-    }
-
-    let tagTakenApplied = false;
-    if (target.side === 'player' && state.tag && state.tag.dmgTaken) {
-      totalDamage = roundInt(totalDamage * (1 + state.tag.dmgTaken));
-      tagTakenApplied = true;
-    }
-
-    const effectDmgTaken = getEffectStat(state, target.side, 'dmgTaken');
-    if (effectDmgTaken) {
-      totalDamage = Math.max(0, roundInt(totalDamage * (1 + effectDmgTaken)));
-    }
-
-    totalDamage = Math.max(0, roundInt(totalDamage * DAMAGE_SCALE));
-
-    let shieldAbsorbed = 0;
-    if (targetShieldBefore > 0) {
-      shieldAbsorbed = Math.min(targetShieldBefore, totalDamage);
-      state.shields[target.side] = targetShieldBefore - shieldAbsorbed;
-      totalDamage -= shieldAbsorbed;
-    }
-
-    const actualDamage = Math.min(target.hp, totalDamage);
-    target.hp = Math.max(0, target.hp - actualDamage);
-
-    let skillHeal = 0;
-    let passiveHeal = 0;
-    let markHeal = consumed.heal;
-    if (skill.healPct) skillHeal = roundInt(actualDamage * (skill.healPct / 100));
-    if (hasPassive(actor, 'lifesteal')) {
-      passiveHeal = roundInt(actualDamage * (actor.char.passive.value + getEffectStat(state, side, 'lifesteal')));
-    } else {
-      passiveHeal = roundInt(actualDamage * getEffectStat(state, side, 'lifesteal'));
-    }
-    const rawHeal = skillHeal + passiveHeal + markHeal;
-    const healAmount = applyHealing(state, actor, rawHeal, null);
-
-    const marksAdded = applySkillMarks(state, actor, target, skill);
-
-    if (preNextEffects.length) {
-      state.effects[side] = state.effects[side].filter(function (effect) {
-        return preNextEffects.indexOf(effect) === -1;
-      });
-    }
-
-    if (side === 'player') {
-      state.stats.playerDamage += actualDamage;
-    } else {
-      state.stats.enemyDamage += actualDamage;
-    }
-    state.stats.crits += critCount;
-
-    const typeLabel = DATA.SKILL_TYPE_LABEL[skill.type] || skill.type;
-    const actorLabel = side === 'player' ? '你' : '对手';
-    const useText = useIndex > 1 ? '（第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '';
-    pushLog(
-      state,
-      actorLabel + '使用' + typeLabel + '「' + skill.name + '」' + useText +
-        '，消耗 ' + cost + ' 点，造成 ' + actualDamage + ' 点伤害。',
-      side
-    );
-    if (shieldAbsorbed > 0) {
-      pushLog(state, '护盾抵挡了 ' + shieldAbsorbed + ' 点伤害。', 'buff');
-    }
-    if (forcedCrit) {
-      pushLog(state, '影之实力者发动：本场首次攻击必定暴击！', 'crit');
-    }
-    if (critCount > 0) {
-      pushLog(
-        state,
-        '暴击！' + critCount + ' / ' + skill.hits.length + ' 段命中要害，暴击伤害 +' +
-          getCritDamageValue(state, actor, target) + '%。',
-        'crit'
-      );
-    }
-    if (lowHpBonusApplied) {
-      pushLog(state, '血月低语：低血线增伤 ' + Math.round(skill.lowHpBonus.bonus * 100) + '%。', 'buff');
-    }
-    if (healAmount > 0) {
-      pushLog(state, actorLabel + '回复 ' + healAmount + ' 点生命。', 'heal');
-    }
-
-    let finished = false;
-    if (target.hp <= 0) {
-      finished = true;
-      finishBattle(state, side, 'ko');
-    }
-
-    return {
-      type: 'action',
-      side: side,
-      actorId: actor.id,
-      targetId: target.id,
-      skill: skill,
-      skillId: skill.id,
-      skillName: skill.name,
-      skillType: skill.type,
-      skillTypeLabel: typeLabel,
-      cost: cost,
-      baseCost: skill.cost,
-      useIndex: useIndex,
-      escalation: useIndex - 1,
-      fromBase: paid.fromBase,
-      fromInherit: paid.fromInherit,
-      marksConsumed: consumed.details.reduce(function (sum, item) { return sum + item.count; }, 0),
-      markBonus: consumed.damage,
-      markHeal: consumed.heal,
-      markDetails: consumed.details,
-      marksAdded: marksAdded.reduce(function (sum, item) { return sum + item.count; }, 0),
-      markAddedDetails: marksAdded,
-      targetMarks: Object.assign({}, target.marks),
-      shieldBefore: shieldBefore,
-      shieldAbsorbed: shieldAbsorbed,
-      targetShieldBefore: targetShieldBefore,
-      nextDamageBonus: nextDamageBonus,
-      effectCritRate: effectCritRate,
-      effectDmgTaken: effectDmgTaken,
-      attackValue: attack.atk,
-      lowHpAttack: attack.lowHpAttack,
-      forcedCrit: forcedCrit,
-      critCount: critCount,
-      hits: hits,
-      damage: totalDamage,
-      actualDamage: actualDamage,
-      skillHeal: skillHeal,
-      passiveHeal: passiveHeal,
-      markHeal: markHeal,
-      heal: healAmount,
-      lowHpBonusApplied: lowHpBonusApplied,
-      tagDamageApplied: tagDamageApplied,
-      tagTakenApplied: tagTakenApplied,
-      actorHpBefore: actorHpBefore,
-      actorHpAfter: actor.hp,
-      targetHpBefore: targetHpBefore,
-      targetHpAfter: target.hp,
-      poolBefore: poolBefore,
-      poolAfter: state.pools[side],
-      baseBefore: pointInfoBefore.base,
-      inheritBefore: pointInfoBefore.inherit,
-      baseAfter: state.basePools[side],
-      inheritAfter: state.inheritPools[side],
-      finished: finished,
-      result: state.result
-    };
+    startNextRound(state);
+    return { type: 'newRound', round: state.round, phase: state.phase };
   }
 
   function endTurn(state, side) {
     if (!state || state.phase === 'finished' || state.phase !== side) return null;
     state.acted[side] = true;
-    const baseLeft = Math.max(0, state.basePools[side] || 0);
-    const inheritedLeft = Math.max(0, state.inheritPools[side] || 0);
-    const baseCarry = Math.min(2, baseLeft);
-    const totalCarry = inheritedLeft + baseCarry;
-    state.carry[side] = totalCarry;
     pushLog(state, sideLabel(side) + '结束了本回合。', 'system');
-    if (baseCarry > 0 || inheritedLeft > 0) {
-      let carryText = '';
-      if (baseCarry > 0) {
-        carryText += '保留基础点 ' + baseCarry + ' 点（上限 2）';
-      }
-      if (inheritedLeft > 0) {
-        carryText += (carryText ? '，' : '') + '继承池剩余 ' + inheritedLeft + ' 点';
-      }
-      pushLog(
-        state,
-        sideLabel(side) + carryText + '，共 ' + totalCarry + ' 点将带入下一回合。',
-        'carry'
-      );
-      if (baseLeft > 2) {
-        pushLog(state, '基础点最多继承 2 点，超出部分不保留。', 'carry');
-      }
-    }
 
     if (state.acted.player && state.acted.enemy) {
-      if (state.roundIndex + 1 >= state.maxRounds) {
-        finishBattle(state, 'draw', 'rounds');
-        return { type: 'finished', result: state.result };
-      }
-      const round = startNextRound(state);
-      return { type: 'newRound', round: round, phase: state.phase };
+      return endRound(state);
     }
 
     const next = side === 'player' ? 'enemy' : 'player';
     state.turn = next;
     state.phase = next;
     pushLog(state, sideLabel(next) + '开始行动。', 'system');
-    return { type: 'turn', next: next, phase: state.phase };
+
+    if ((state.skipTurns[next] || 0) > 0) {
+      state.skipTurns[next] -= 1;
+      state.acted[next] = true;
+      pushLog(state, sideLabel(next) + '被【失衡】牵制，本回合无法行动。', 'debuff');
+      if (state.acted.player && state.acted.enemy) return endRound(state);
+    }
+    return { type: 'turn', next: state.phase, phase: state.phase };
   }
 
   function finishBattle(state, winner, reason) {
@@ -963,117 +837,568 @@
     return finishBattle(state, 'enemy', 'surrender');
   }
 
-  /** 估算招式期望值，供 AI 规划使用（不消耗随机数）。 */
-  function estimateSkill(state, side, skill, assumeForcedCrit) {
+  /* ------------------------------------------------------------------ */
+  /* 技能：列表 / 费用 / 可用性                                          */
+  /* ------------------------------------------------------------------ */
+
+  /** 当前实际可用的三个技能槽（含挽昼的普通技·改 / 终结技·改）。 */
+  function getActiveSkills(state, side) {
+    const actor = side === 'player' ? state.player : state.enemy;
+    const char = actor.char;
+    const list = [];
+    ['normal', 'enhanced', 'ultimate'].forEach(function (slot) {
+      const base = (char.skills || []).find(function (skill) { return skill.slot === slot && !skill.variant; });
+      if (base) list.push(base);
+    });
+    if (char.id === 'wanqing') {
+      if (getMark(actor, 'wish') >= 3) {
+        const alt = (char.skills || []).find(function (skill) { return skill.id === 'wanqing_flag_alt'; });
+        if (alt) list[0] = alt;
+      }
+      if (actor.flags.altUlt) {
+        const alt = (char.skills || []).find(function (skill) { return skill.slot === 'ultimate' && skill.variant; });
+        if (alt) list[2] = alt;
+      }
+    }
+    return list;
+  }
+
+  function getSkills(state, side) {
+    return getActiveSkills(state, side);
+  }
+
+  function getSkillUseCount(state, side, skill) {
+    if (!state || !state.uses || !state.uses[side] || !skill) return 0;
+    return state.uses[side][skill.id] || 0;
+  }
+
+  function getSkillCost(state, side, skill) {
+    if (!skill) return 0;
+    const points = state.pools ? (state.pools[side] || 0) : 0;
+    // “消耗全部点数”的技能不受重复使用递增影响（本来就是全部点数）。
+    if (skill.cost === 'all') return points;
+    const baseCost = skill.cost || 0;
+    const escalation = getSkillUseCount(state, side, skill);
+    let cost = baseCost + escalation;
+    getActiveEffects(state, side).forEach(function (effect) {
+      if (effect.effect && effect.effect.type === 'skillCost') cost += effect.effect.value || 0;
+      if (effect.effect && effect.effect.type === 'normalCostMult' && skill.type === 'normal') {
+        cost *= effect.effect.value || 1;
+      }
+    });
+    // 「巧手」等减费最低到 1 点；未重复的 0 费技能仍可为 0。
+    const floor = (baseCost > 0 || escalation > 0) ? MIN_ACTION_COST : 0;
+    return Math.max(floor, Math.round(cost));
+  }
+
+  function getPointInfo(state, side) {
+    if (!state) return { base: 0, inherit: 0, total: 0 };
+    const base = state.basePools ? (state.basePools[side] || 0) : 0;
+    return { base: base, inherit: 0, total: base };
+  }
+
+  function spendPoints(state, side, cost) {
+    const have = state.pools[side] || 0;
+    if (have < cost) return null;
+    state.pools[side] = have - cost;
+    state.basePools[side] = state.pools[side];
+    return { fromBase: cost, fromInherit: 0 };
+  }
+
+  function skillPointCostText(state, side, skill) {
+    if (!skill) return '0';
+    if (skill.cost === 'all') return '全部';
+    return String(getSkillCost(state, side, skill));
+  }
+
+  function missingRequirement(state, side, skill) {
+    const actor = side === 'player' ? state.player : state.enemy;
+    const reqs = (skill.requires || []).slice();
+    if (skill.chakraCost) reqs.push({ id: 'chakra', count: skill.chakraCost });
+    for (let i = 0; i < reqs.length; i += 1) {
+      const req = reqs[i];
+      if (getMark(actor, req.id) < req.count) {
+        const def = findMarkDef(req.id);
+        return {
+          ok: false,
+          text: '需要' + (def ? def.name : req.id) + ' ' + req.count,
+          markId: req.id,
+          need: req.count
+        };
+      }
+    }
+    return null;
+  }
+
+  function getSkillAvailability(state, side, skill) {
+    const result = {
+      ok: false,
+      reason: '',
+      text: '',
+      cost: 0,
+      costText: '0',
+      cdLeft: 0,
+      cooling: false,
+      requirements: ''
+    };
+    if (!state || state.phase === 'finished') {
+      result.reason = 'finished';
+      result.text = '对局已结束';
+      return result;
+    }
+    if (!skill) {
+      result.reason = 'none';
+      result.text = '技能不存在';
+      return result;
+    }
+    result.cost = getSkillCost(state, side, skill);
+    result.costText = skillPointCostText(state, side, skill);
+    result.useCount = getSkillUseCount(state, side, skill);
+    if (state.phase !== side) {
+      result.reason = 'notTurn';
+      result.text = '不是你的回合';
+      return result;
+    }
+
+    const roundNo = state.round ? state.round.number : 0;
+    const readyAt = (state.cooldowns[side] || {})[skill.id] || 0;
+    if (roundNo < readyAt) {
+      result.reason = 'cooldown';
+      result.cdLeft = readyAt - roundNo;
+      result.cooling = true;
+      result.text = '冷却 ' + result.cdLeft + ' 回合';
+      return result;
+    }
+
+    const missing = missingRequirement(state, side, skill);
+    if (missing) {
+      result.reason = 'resource';
+      result.text = missing.text;
+      result.requirements = missing.text;
+      return result;
+    }
+
+    if (skill.cost === 'all') {
+      if ((state.pools[side] || 0) <= 0) {
+        result.reason = 'points';
+        result.text = '行动点不足';
+        return result;
+      }
+    } else if ((state.pools[side] || 0) < result.cost) {
+      result.reason = 'points';
+      result.text = '行动点不足';
+      return result;
+    }
+
+    result.ok = true;
+    result.text = '可使用';
+    return result;
+  }
+
+  function getAvailableSkills(state, side) {
+    if (!state || state.phase !== side || state.phase === 'finished') return [];
+    return getActiveSkills(state, side).filter(function (skill) {
+      return getSkillAvailability(state, side, skill).ok;
+    });
+  }
+
+  function currentActorTarget(state, side) {
+    return side === 'player'
+      ? { actor: state.player, target: state.enemy }
+      : { actor: state.enemy, target: state.player };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 印记施加 / 消耗                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function applySkillMarks(state, actor, target, skill) {
+    const added = [];
+    (skill.applyMarks || []).forEach(function (apply) {
+      const def = getMarkDef(actor.char, apply.id);
+      if (!def) return;
+      const holder = markHolder(actor, target, def);
+      if (def.target !== 'self' && holder.hp <= 0) return;
+      const increase = addMark(holder, def.id, apply.count || 1, def);
+      if (increase > 0) {
+        added.push({
+          id: def.id,
+          name: def.name,
+          glyph: def.glyph,
+          count: increase,
+          total: getMark(holder, def.id),
+          max: maxOfMark(def)
+        });
+      }
+    });
+    if (added.length) {
+      const text = added.map(function (item) {
+        return item.name + ' +' + item.count + '（' + item.total + '）';
+      }).join('、');
+      pushLog(state, '印记凝结：' + text + '。', 'buff');
+    }
+    return added;
+  }
+
+  function consumeTargetMarks(state, actor, target, skill) {
+    const details = [];
+    let extraDamage = 0;
+    (skill.consumeTargetMarks || []).forEach(function (consume) {
+      const def = findMarkDef(consume.id) || getMarkDef(actor.char, consume.id);
+      if (!def) return;
+      const count = getMark(target, consume.id);
+      if (count <= 0) return;
+      const extra = count * (consume.perStack || 0);
+      extraDamage += extra;
+      setMark(target, consume.id, 0, def);
+      details.push({ id: def.id, name: def.name, glyph: def.glyph, count: count, damage: extra });
+    });
+    if (details.length) {
+      const text = details.map(function (item) {
+        return item.name + '×' + item.count;
+      }).join('、');
+      pushLog(
+        state,
+        '印记引爆：消耗 ' + text + (extraDamage > 0 ? '，额外造成 ' + extraDamage + ' 点伤害' : '') + '。',
+        'buff'
+      );
+    }
+    return { damage: extraDamage, details: details };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 核心：执行技能                                                      */
+  /* ------------------------------------------------------------------ */
+
+  function performAction(state, side, skillId) {
+    if (!state || state.phase === 'finished' || state.phase !== side) return null;
     const pair = currentActorTarget(state, side);
     const actor = pair.actor;
     const target = pair.target;
-    const attack = getActionAttack(state, actor, skill);
-    const forcedCrit = typeof assumeForcedCrit === 'boolean'
-      ? assumeForcedCrit
-      : hasPassive(actor, 'firstCrit') && !actor.firstAttackUsed;
-    const effectCritRate = getEffectStat(state, side, 'critRate');
-    const critChance = forcedCrit
-      ? 1
-      : clamp(actor.critRate + (skill.critBonus || 0) + effectCritRate, 0, 100) / 100;
-    const critMultiplier = 1 + getCritDamageValue(state, actor, target) / 100;
-    let expected = 0;
-    for (let i = 0; i < skill.hits.length; i += 1) {
-      const raw = attack.atk * (skill.hits[i].mult / 100);
-      expected += raw * (1 + critChance * (critMultiplier - 1));
-    }
-    let markDamage = 0;
-    let markHeal = 0;
-    (skill.consumeMarks || []).forEach(function (consume) {
-      const def = getMarkDef(actor.char, consume.id);
-      if (!def) return;
-      const holder = markHolder(actor, target, def);
-      const count = getMark(holder, def.id);
-      markDamage += attack.atk * (consume.damagePerStack || 0) * count;
-      markHeal += actor.maxHp * (consume.healMaxHpPerStack || 0) * count;
-    });
-    expected += markDamage;
-    if (skill.lowHpBonus && actor.hp / actor.maxHp < skill.lowHpBonus.threshold) {
-      expected *= 1 + skill.lowHpBonus.bonus;
-    }
-    const nextDamage = getNextEffectValue(state, side, 'nextDamage');
-    if (nextDamage) expected *= Math.max(0, 1 + nextDamage);
-    if (side === 'player' && state.tag && state.tag.dmgBonus) {
-      expected *= 1 + state.tag.dmgBonus;
-    }
-    if (target.side === 'player' && state.tag && state.tag.dmgTaken) {
-      expected *= 1 + state.tag.dmgTaken;
-    }
-    const dmgTaken = getEffectStat(state, target.side, 'dmgTaken');
-    if (dmgTaken) expected *= Math.max(0, 1 + dmgTaken);
-    expected *= DAMAGE_SCALE;
+    const skill = getActiveSkills(state, side).find(function (item) { return item.id === skillId; });
+    if (!skill) return null;
+    const check = getSkillAvailability(state, side, skill);
+    if (!check.ok) return null;
 
-    const shield = getShield(state, target.side);
-    const afterShield = Math.max(0, expected - shield);
-    const effectiveDamage = Math.min(afterShield, target.hp);
-    let healPct = skill.healPct || 0;
-    if (hasPassive(actor, 'lifesteal')) healPct += actor.char.passive.value * 100;
-    healPct += getEffectStat(state, side, 'lifesteal') * 100;
-    const potentialHeal = effectiveDamage * (healPct / 100) + markHeal;
-    const heal = Math.min(
-      potentialHeal * getHealingMultiplier(state, side),
-      Math.max(0, actor.maxHp - actor.hp)
-    );
+    const roundNo = state.round.number;
+    const cost = getSkillCost(state, side, skill);
+    const poolBefore = state.pools[side];
+    const actorHpBefore = actor.hp;
+    const targetHpBefore = target.hp;
+    const shieldBefore = state.shields[side] || 0;
+    const targetShieldBefore = state.shields[target.side] || 0;
+    const paid = spendPoints(state, side, cost);
+    if (!paid) return null;
+    state.stats.actions += 1;
+    const useIndex = getSkillUseCount(state, side, skill) + 1;
+    state.uses[side][skill.id] = useIndex;
+
+    // 资源消耗
+    let chakraSpent = 0;
+    if (skill.chakraCost) {
+      setMark(actor, 'chakra', getMark(actor, 'chakra') - skill.chakraCost);
+    }
+    (skill.spendMarks || []).forEach(function (spend) {
+      const owned = getMark(actor, spend.id);
+      const use = Math.min(owned, spend.count || 0);
+      setMark(actor, spend.id, owned - use);
+      if (spend.id === 'chakra') chakraSpent = use;
+    });
+    (skill.spendAllMarks || []).forEach(function (markId) {
+      const owned = getMark(actor, markId);
+      if (markId === 'chakra') chakraSpent = owned;
+      setMark(actor, markId, 0);
+    });
+    (skill.consumeSelfMarks || []).forEach(function (markId) {
+      setMark(actor, markId, 0);
+    });
+
+    // 回血按目标印记层数放大（吸血鬼终结技），需在引爆前记录
+    const healScaleCount = skill.healPerTargetMark ? getMark(target, skill.healPerTargetMark.id) : 0;
+
+    // 基础伤害
+    let hits = [];
+    let baseDamage = 0;
+    if (skill.clones) {
+      const cloneCount = ceilInt((paid.fromBase || 0) * (skill.clones.perPoints || 0.5));
+      for (let i = 0; i < cloneCount; i += 1) {
+        const dmg = randomInt(state.rng, skill.clones.min, skill.clones.max);
+        hits.push({ damage: dmg, crit: false });
+        baseDamage += dmg;
+      }
+    } else if (skill.damagePerSpentMark) {
+      baseDamage = chakraSpent * (skill.damagePerSpentMark.ratio || 0);
+      if (skill.damagePerSpentMark.id !== 'chakra') {
+        baseDamage = getMark(actor, skill.damagePerSpentMark.id) * (skill.damagePerSpentMark.ratio || 0);
+      }
+    } else {
+      baseDamage = skill.damage || 0;
+    }
+
+    // 概率暴击（暗影终结技）
+    let critCount = 0;
+    if (skill.critChance && state.rng() < skill.critChance) {
+      baseDamage = skill.critDamage || baseDamage;
+      critCount = 1;
+    }
+
+    // 引爆目标印记
+    const consumed = consumeTargetMarks(state, actor, target, skill);
+
+    // 旗令类：消耗印记并倍化本次技能伤害
+    let flagApplied = false;
+    const flagSpec = skill.flagMultiplier;
+    if (flagSpec && getMark(actor, flagSpec.id) >= (flagSpec.consume || 1)) {
+      setMark(actor, flagSpec.id, getMark(actor, flagSpec.id) - (flagSpec.consume || 1));
+      flagApplied = true;
+    }
+
+    let totalBase = baseDamage + consumed.damage + (state.permSkillDmg[side] || 0);
+    if (flagApplied) totalBase *= flagSpec.multiplier || 2;
+
+    // 倍率
+    let multiplier = 1 + getEffectStat(state, side, 'skillDmg');
+    const nextDmg = getNextEffectValue(state, side, 'nextDamage');
+    if (nextDmg) {
+      multiplier *= Math.max(0, 1 + nextDmg);
+      consumeEffectsOfType(state, side, 'nextDamage');
+    }
+    const typeBonus = getNextTypeBonus(state, side, skill.type);
+    if (typeBonus) {
+      multiplier *= 1 + typeBonus;
+      consumeEffectsOfType(state, side, 'nextTypeDamage');
+    }
+    let tagDamageApplied = false;
+    if (side === 'player' && state.tag && state.tag.dmgBonus) {
+      multiplier *= 1 + state.tag.dmgBonus;
+      tagDamageApplied = true;
+    }
+    let tagTakenApplied = false;
+    if (target.side === 'player' && state.tag && state.tag.dmgTaken) {
+      multiplier *= 1 + state.tag.dmgTaken;
+      tagTakenApplied = true;
+    }
+    const effectDmgTaken = getEffectStat(state, target.side, 'dmgTaken');
+    if (effectDmgTaken) multiplier *= Math.max(0, 1 + effectDmgTaken);
+
+    const totalDamage = ceilInt(totalBase * multiplier);
+    const damageResult = applyDamage(state, side, target, totalDamage);
+    const actualDamage = damageResult.damage;
+    const shieldAbsorbed = damageResult.absorbed;
+
+    if (critCount > 0 && damageResult.damage > 0) state.stats.crits += critCount;
+
+    if (!hits.length) hits.push({ damage: actualDamage, crit: critCount > 0 });
+    else if (damageResult.damage !== baseDamage) {
+      // 分身伤害已逐段展示；若被护盾/免伤影响，把差额并入首段展示即可
+      if (damageResult.damage === 0) hits.forEach(function (hit) { hit.damage = 0; });
+    }
+
+    let healAmount = 0;
+    if (target.hp > 0) {
+      let rawHeal = 0;
+      if (skill.heal) {
+        const scale = skill.healPerTargetMark
+          ? 1 + (skill.healPerTargetMark.pct || 0) * healScaleCount
+          : 1;
+        rawHeal += ceilInt(skill.heal * scale);
+      }
+      if (rawHeal > 0 && actor.hp > 0) healAmount = applyHealing(state, actor, rawHeal, null);
+    }
+
+    const marksAdded = target.hp > 0 ? applySkillMarks(state, actor, target, skill) : [];
+
+    // 冷却
+    if (skill.cd) {
+      state.cooldowns[side][skill.id] = roundNo + skill.cd + 1;
+    }
+    // 形态切换（挽昼）
+    if (skill.switchAlt) {
+      if (getMark(actor, skill.switchAlt.id) >= (skill.switchAlt.consume || 1)) {
+        setMark(actor, skill.switchAlt.id, getMark(actor, skill.switchAlt.id) - (skill.switchAlt.consume || 1));
+        actor.flags.altUlt = true;
+        pushLog(state, sideLabel(side) + '消耗 1 层【旗令】，终结技进阶为【终结技·改】。', 'buff');
+      }
+    }
+    if (skill.revertAlt) {
+      actor.flags.altUlt = false;
+      pushLog(state, sideLabel(side) + '的终结技恢复为【终结技】。', 'system');
+    }
+
+    // 行动点换混沌
+    gainChaos(state, side, paid.fromBase || 0);
+
+    let finished = false;
+    if (target.hp <= 0) {
+      finishBattle(state, side, 'ko');
+      finished = true;
+    }
+
+    const typeLabel = DATA.SKILL_TYPE_LABEL[skill.type] || skill.type;
+    const actorLabel = sideLabel(side);
+    let logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' +
+      (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '') +
+      (skill.cost === 'all' ? '（消耗全部 ' + cost + ' 点）' : '（消耗 ' + cost + ' 点）') +
+      '，造成 ' + actualDamage + ' 点伤害。';
+    pushLog(state, logText, side);
+    if (shieldAbsorbed > 0) pushLog(state, '护盾抵挡了 ' + shieldAbsorbed + ' 点伤害。', 'buff');
+    if (critCount > 0) pushLog(state, '暴击！「' + skill.name + '」额外爆发，造成 ' + actualDamage + ' 点伤害。', 'crit');
+    if (flagApplied) pushLog(state, '【旗令】号令生效：本次技能伤害翻倍。', 'buff');
+    if (healAmount > 0) pushLog(state, actorLabel + '回复 ' + healAmount + ' 点生命。', 'heal');
+    if (damageResult.protectedKind === 'timeBullet') pushLog(state, '【刻刻帝】免疫了这次致命伤害。', 'buff');
+    if (damageResult.protectedKind === 'substitution') pushLog(state, '【替身之术】免疫了这次致命伤害。', 'buff');
+
+    const forcedEnd = state.pendingForcedEnd === true;
+    if (forcedEnd) state.pendingForcedEnd = false;
+
     return {
-      expectedDamage: expected,
-      effectiveDamage: effectiveDamage,
-      heal: heal
+      type: 'action',
+      side: side,
+      actorId: actor.id,
+      targetId: target.id,
+      skill: skill,
+      skillId: skill.id,
+      skillName: skill.name,
+      skillType: skill.type,
+      skillTypeLabel: typeLabel,
+      cost: cost,
+      baseCost: skill.cost,
+      useIndex: useIndex,
+      escalation: useIndex - 1,
+      pointsSpent: paid.fromBase || 0,
+      fromBase: paid.fromBase || 0,
+      fromInherit: 0,
+      marksConsumed: consumed.details.reduce(function (sum, item) { return sum + item.count; }, 0),
+      markBonus: consumed.damage,
+      markDetails: consumed.details,
+      marksAdded: marksAdded.reduce(function (sum, item) { return sum + item.count; }, 0),
+      markAddedDetails: marksAdded,
+      targetMarks: Object.assign({}, target.marks),
+      shieldBefore: shieldBefore,
+      shieldAbsorbed: shieldAbsorbed,
+      targetShieldBefore: targetShieldBefore,
+      effectDmgTaken: effectDmgTaken,
+      forcedCrit: false,
+      critCount: critCount,
+      flagApplied: flagApplied,
+      hits: hits,
+      damage: totalDamage,
+      actualDamage: actualDamage,
+      skillHeal: healAmount,
+      heal: healAmount,
+      tagDamageApplied: tagDamageApplied,
+      tagTakenApplied: tagTakenApplied,
+      actorHpBefore: actorHpBefore,
+      actorHpAfter: actor.hp,
+      targetHpBefore: targetHpBefore,
+      targetHpAfter: target.hp,
+      poolBefore: poolBefore,
+      poolAfter: state.pools[side],
+      baseBefore: poolBefore,
+      baseAfter: state.pools[side],
+      finished: finished,
+      forceEndTurn: forcedEnd,
+      result: state.result
     };
   }
 
-  /** 穷举当前行动点内的招式组合。 */
-  function planAiTurn(state, side) {
-    if (!state || state.phase !== side) return [];
-    const actor = side === 'player' ? state.player : state.enemy;
-    const target = side === 'player' ? state.enemy : state.player;
-    const startingPool = state.pools[side];
-    const firstAttackAvailable = hasPassive(actor, 'firstCrit') && !actor.firstAttackUsed;
-    const firstNextCost = getNextEffectValue(state, side, 'nextCost');
-    let best = { score: -1, sequence: [] };
+  /* ------------------------------------------------------------------ */
+  /* AI                                                                  */
+  /* ------------------------------------------------------------------ */
 
-    function search(pool, counts, depth, score, expectedTotal, sequence) {
-      if (score > best.score + 1e-9) {
-        best = { score: score, sequence: sequence.slice() };
-      }
-      if (expectedTotal >= target.hp) return;
-      if (depth >= 9 || pool < MIN_ACTION_COST) return;
+  /** 估算招式期望值，供 AI 规划使用（不消耗随机数、不改动状态）。 */
+  function estimateSkill(state, side, skill) {
+    const pair = currentActorTarget(state, side);
+    const actor = pair.actor;
+    const target = pair.target;
+    const cost = getSkillCost(state, side, skill);
+    const pointsSpent = skill.cost === 'all' ? (state.pools[side] || 0) : cost;
 
-      for (let i = 0; i < actor.char.skills.length; i += 1) {
-        const skill = actor.char.skills[i];
-        const useCount = counts[skill.id] || 0;
-        const cost = Math.max(1, skill.cost + useCount + (depth === 0 ? firstNextCost : 0));
-        if (pool < cost) continue;
-        const assumeForced = depth === 0 && firstAttackAvailable;
-        const real = estimateSkill(state, side, skill, assumeForced);
-        const remainingTargetHp = Math.max(0, target.hp - expectedTotal);
-        const usefulDamage = Math.min(real.expectedDamage, remainingTargetHp);
-        const lethal = real.expectedDamage >= remainingTargetHp;
-        const value = usefulDamage + real.heal * 0.65 + (lethal ? 1000 : 0);
-        const nextCounts = Object.assign({}, counts);
-        nextCounts[skill.id] = useCount + 1;
-        search(
-          pool - cost,
-          nextCounts,
-          depth + 1,
-          score + value,
-          expectedTotal + real.expectedDamage,
-          sequence.concat([skill])
-        );
-      }
+    let expected = 0;
+    if (skill.clones) {
+      const count = ceilInt(pointsSpent * (skill.clones.perPoints || 0.5));
+      expected = count * ((skill.clones.min + skill.clones.max) / 2);
+    } else if (skill.damagePerSpentMark) {
+      const owned = skill.damagePerSpentMark.id === 'chakra'
+        ? getMark(actor, 'chakra')
+        : getMark(actor, skill.damagePerSpentMark.id);
+      expected = owned * (skill.damagePerSpentMark.ratio || 0);
+    } else {
+      expected = skill.damage || 0;
     }
 
-    search(startingPool, {}, 0, 0, 0, []);
-    return best.sequence;
+    (skill.consumeTargetMarks || []).forEach(function (consume) {
+      expected += getMark(target, consume.id) * (consume.perStack || 0);
+    });
+    if (skill.flagMultiplier && getMark(actor, skill.flagMultiplier.id) >= (skill.flagMultiplier.consume || 1)) {
+      expected *= skill.flagMultiplier.multiplier || 2;
+    }
+    expected += state.permSkillDmg[side] || 0;
+    if (skill.critChance) {
+      expected = expected * (1 - skill.critChance) + (skill.critDamage || expected) * skill.critChance;
+    }
+
+    let multiplier = 1 + getEffectStat(state, side, 'skillDmg');
+    const nextDmg = getNextEffectValue(state, side, 'nextDamage');
+    if (nextDmg) multiplier *= Math.max(0, 1 + nextDmg);
+    multiplier *= 1 + getNextTypeBonus(state, side, skill.type);
+    if (side === 'player' && state.tag && state.tag.dmgBonus) multiplier *= 1 + state.tag.dmgBonus;
+    if (target.side === 'player' && state.tag && state.tag.dmgTaken) multiplier *= 1 + state.tag.dmgTaken;
+    multiplier *= 1 + getEffectStat(state, target.side, 'dmgTaken');
+    expected = ceilInt(expected * multiplier);
+
+    let heal = 0;
+    if (skill.heal) {
+      const scale = skill.healPerTargetMark
+        ? 1 + (skill.healPerTargetMark.pct || 0) * getMark(target, skill.healPerTargetMark.id)
+        : 1;
+      heal = ceilInt(skill.heal * scale * getHealingMultiplier(state, side));
+      heal = Math.min(heal, Math.max(0, actor.maxHp - actor.hp));
+    }
+
+    let setup = 0;
+    (skill.applyMarks || []).forEach(function (apply) {
+      const def = getMarkDef(actor.char, apply.id);
+      if (!def) return;
+      if (def.roundEnd) {
+        setup += ((def.roundEnd.damage || 0) + (def.roundEnd.heal || 0) * 0.5) * (apply.count || 1);
+      }
+      if (def.onTakingDamage || def.gainAtPoints) setup += 1;
+      if (def.id === 'bloodprint') setup += 2;
+    });
+
+    return {
+      expectedDamage: expected,
+      heal: heal,
+      setup: setup,
+      cost: pointsSpent
+    };
+  }
+
+  /** 贪心选择当前点数下收益最高的一招。 */
+  function planAiTurn(state, side) {
+    if (!state || state.phase !== side) return [];
+    const target = side === 'player' ? state.enemy : state.player;
+    const skills = getAvailableSkills(state, side);
+    if (!skills.length) return [];
+    let best = null;
+    let bestScore = -Infinity;
+    skills.forEach(function (skill) {
+      const est = estimateSkill(state, side, skill);
+      const usefulDamage = Math.min(est.expectedDamage, target.hp);
+      let score = usefulDamage + est.heal * 0.7 + est.setup;
+      if (est.expectedDamage >= target.hp) score += 1000;
+      score -= (est.cost || 0) * 0.02;
+      if (score > bestScore) {
+        bestScore = score;
+        best = skill;
+      }
+    });
+    return best ? [best] : [];
   }
 
   function chooseAiSkill(state) {
-    const side = state.phase;
-    const plan = planAiTurn(state, side);
+    const plan = planAiTurn(state, state.phase);
     return plan.length ? plan[0] : null;
   }
 
@@ -1103,16 +1428,23 @@
 
     startNextRound(state);
     let guard = 0;
-    while (state.phase !== 'finished' && guard < 2000) {
+    while (state.phase !== 'finished' && guard < 4000) {
       guard += 1;
       const side = state.phase;
+      if (side !== 'player' && side !== 'enemy') break;
       const skill = chooseAiSkill(state);
       if (skill) {
         const acted = performAction(state, side, skill.id);
-        if (!acted) endTurn(state, side);
-      } else {
-        endTurn(state, side);
+        if (acted) {
+          if (state.phase === 'finished') break;
+          if (acted.forceEndTurn) {
+            endTurn(state, side);
+            continue;
+          }
+          continue;
+        }
       }
+      endTurn(state, side);
     }
     return {
       state: state,
@@ -1127,12 +1459,15 @@
   return {
     createRng: createRng,
     randomInt: randomInt,
+    ceilInt: ceilInt,
     drawTag: drawTag,
     generateRoutes: generateRoutes,
     rollDice: rollDice,
     effectiveCellPoints: effectiveCellPoints,
     createBattle: createBattle,
     startNextRound: startNextRound,
+    getActiveSkills: getActiveSkills,
+    getSkills: getSkills,
     getSkillAvailability: getSkillAvailability,
     getAvailableSkills: getAvailableSkills,
     getSkillCost: getSkillCost,
@@ -1142,6 +1477,7 @@
     getActiveEffects: getActiveEffects,
     getEffectStat: getEffectStat,
     getNextEffectValue: getNextEffectValue,
+    effectRemainingText: effectRemainingText,
     getShield: getShield,
     getChaosBuffChance: getChaosBuffChance,
     applyChaosEffect: applyChaosEffect,

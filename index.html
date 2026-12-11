@@ -3,14 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="六道签华——五名角色立绘、六道签途、混沌涌动、专属印记、递增技能费用与天梯段位的二次元单机回合制小游戏。">
+  <meta name="description" content="六道签华——五名角色立绘、六道签途、混沌涌动、专属印记、技能冷却与天梯段位的二次元单机回合制小游戏。">
   <title>六道签华 · Rokudou Senka</title>
   <script>
     (function () {
       var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
       if (!isMobile) return;
+      var isApk = document.documentElement.getAttribute('data-apk') === '1';
       var viewport = document.querySelector('meta[name="viewport"]');
-      if (viewport) viewport.setAttribute('content', 'width=2000, user-scalable=no');
+      if (viewport) {
+        viewport.setAttribute('content', isApk
+          ? 'width=1600, user-scalable=no, viewport-fit=cover'
+          : 'width=2000, user-scalable=no');
+      }
       document.documentElement.classList.add('mobile-web');
     })();
   </script>
@@ -165,10 +170,10 @@
           <p class="eyebrow">CHARACTER ARCHIVE</p>
           <h2>角色图鉴</h2>
         </div>
-        <p class="page-header-note">属性、被动与招式一览<br><span>红色数字为伤害倍率与计算数据</span></p>
+        <p class="page-header-note">生命、被动与招式一览<br><span>角色属性只有生命值，红色数字为伤害与回复数值</span></p>
       </header>
       <div class="character-grid" id="character-grid"></div>
-      <footer class="page-footer-note">所有数值均按四舍五入保留到整数 · 暴击伤害按“基础 + 爆伤加成”计算 · 实际伤害另乘全局系数 0.72</footer>
+      <footer class="page-footer-note">所有数值只保留到个位，带小数的一律向个位进一 · 伤害与回复不再依赖攻击力/暴击属性 · 行动点不跨回合保留 · 点击角色卡可查看完整说明</footer>
     </section>
 
     <!-- 选角 -->
@@ -335,7 +340,7 @@
           </div>
         </div>
         <div class="point-crystal enemy-point-crystal">
-          <span>本回合点数</span>
+          <span>剩余点数</span>
           <strong id="enemy-action-points">?</strong>
           <small id="enemy-points-note">隐藏路线</small>
         </div>
@@ -473,6 +478,7 @@
   <script src="js/ui.js"></script>
 </body>
 </html>
+
 
 
 

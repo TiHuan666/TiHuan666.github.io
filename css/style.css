@@ -248,6 +248,7 @@ ul {
 .app-shell {
   position: relative;
   z-index: 1;
+  min-height: 100vh;
   min-height: 100dvh;
 }
 
@@ -435,6 +436,7 @@ ul {
    -------------------------------------------------------------------------- */
 
 .screen-home {
+  min-height: 100vh;
   min-height: 100dvh;
   padding: clamp(18px, 3vh, 30px) clamp(22px, 5vw, 76px) clamp(18px, 3vh, 28px);
   justify-content: space-between;
@@ -839,6 +841,7 @@ ul {
 
 .screen-page {
   width: min(1500px, 100%);
+  min-height: 100vh;
   min-height: 100dvh;
   margin: 0 auto;
   padding: clamp(18px, 3vh, 30px) clamp(20px, 4vw, 64px) 48px;
@@ -2774,6 +2777,7 @@ ul {
 
 .modal-card {
   width: min(480px, 92vw);
+  max-height: 88vh;
   max-height: 88dvh;
   overflow: auto;
   padding: 30px 30px 24px;
@@ -2998,6 +3002,7 @@ ul {
 }
 
 .ladder-rule-scroll {
+  max-height: 60vh;
   max-height: 60dvh;
   overflow: auto;
   padding-right: 4px;
@@ -3034,6 +3039,7 @@ ul {
 }
 
 .guide-scroll {
+  max-height: 56vh;
   max-height: 56dvh;
   overflow: auto;
   padding-right: 4px;
@@ -3089,6 +3095,7 @@ ul {
 
 .reveal-panel {
   width: min(1240px, 96vw);
+  max-height: 92vh;
   max-height: 92dvh;
   overflow: auto;
   padding: clamp(22px, 3vw, 38px);
@@ -3733,7 +3740,9 @@ ul {
   grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   gap: clamp(5px, 0.9vh, 9px);
   width: 100%;
+  height: 100vh;
   height: 100dvh;
+  max-height: 100vh;
   max-height: 100dvh;
   overflow: hidden;
   padding: clamp(7px, 1.1vh, 13px) clamp(12px, 2.2vw, 34px) clamp(8px, 1.3vh, 14px);
@@ -5566,6 +5575,7 @@ ul {
 .result-panel {
   position: relative;
   width: min(620px, 94vw);
+  max-height: 92vh;
   max-height: 92dvh;
   overflow: auto;
   padding: clamp(28px, 4vw, 48px) clamp(24px, 4vw, 52px) 24px;
@@ -6448,6 +6458,7 @@ ul {
   .screen-battle {
     overflow-y: auto;
     height: auto;
+    min-height: 100vh;
     min-height: 100dvh;
     grid-template-rows: auto auto auto auto auto;
   }
@@ -6706,11 +6717,13 @@ ul {
 /* ------------------------------------------------------------------ */
 
 body.android-app {
+  height: 100vh;
   height: 100dvh;
   overflow: hidden;
 }
 
 body.android-app .screen.is-active {
+  height: 100vh;
   height: 100dvh;
   min-height: 0;
 }
@@ -6718,6 +6731,7 @@ body.android-app .screen.is-active {
 body.android-app .screen-page {
   width: 100%;
   max-width: none;
+  height: 100vh;
   height: 100dvh;
   min-height: 0;
   padding: 12px 22px 8px;
@@ -7405,3 +7419,941 @@ body.android-app .character-grid {
     font-size: 66px;
   }
 }
+
+/* 点击查看详情：角色、技能、被动、印记、签运 */
+.character-card,
+.passive-chip,
+.mark-chip,
+.battle-tag-banner,
+#tag-detail-card {
+  cursor: pointer;
+}
+
+.skill-button {
+  position: relative;
+}
+
+.skill-button {
+  padding-right: 38px;
+}
+
+.skill-info-button {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(111, 96, 178, 0.3);
+  border-radius: 50%;
+  color: #5f5496;
+  background: rgba(244, 241, 255, 0.92);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 800;
+  transform: translateY(-50%);
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.skill-info-button:hover {
+  background: #eee9ff;
+  transform: translateY(-50%) scale(1.08);
+}
+
+.android-app .skill-info-button {
+  width: 34px;
+  height: 34px;
+  right: 10px;
+  font-size: 18px;
+}
+
+.android-app .skill-button {
+  padding-right: 50px;
+}
+
+.detail-card {
+  width: min(1040px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 26px 30px;
+}
+
+.detail-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.detail-hero img {
+  width: 120px;
+  height: 160px;
+  object-fit: contain;
+  object-position: center bottom;
+  border-radius: 14px;
+  background: rgba(255, 250, 242, 0.72);
+}
+
+.detail-hero h3 {
+  margin: 3px 0 4px;
+  font-family: var(--font-display);
+  font-size: 44px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.detail-subtitle {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+
+.detail-stat-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0 20px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(104, 79, 94, 0.14);
+  border-bottom: 1px solid rgba(104, 79, 94, 0.14);
+}
+
+.detail-stat-row span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.detail-stat-row b {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 24px;
+}
+
+.detail-section {
+  margin: 18px 0;
+}
+
+.detail-section h4 {
+  margin: 0 0 8px;
+  color: var(--coral-deep);
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 500;
+}
+
+.detail-passive,
+.detail-mark-row,
+.detail-skill-row {
+  padding: 12px 14px;
+  border: 1px solid rgba(104, 79, 94, 0.14);
+  border-radius: 14px;
+  background: rgba(255, 252, 245, 0.76);
+}
+
+.detail-passive + .detail-passive,
+.detail-mark-row + .detail-mark-row,
+.detail-skill-row + .detail-skill-row {
+  margin-top: 7px;
+}
+
+.detail-passive strong,
+.detail-mark-row strong {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.detail-passive p,
+.detail-mark-row p,
+.detail-skill-row p,
+.detail-skill-desc {
+  margin: 5px 0 0;
+  color: var(--ink-soft);
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.detail-mark-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.detail-mark-glyph {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  color: #fffaf1;
+  background: color-mix(in srgb, var(--mark-color, #c98236) 80%, #6d3b4a);
+  font-family: var(--font-display);
+  font-size: 24px;
+}
+
+.detail-mark-row.is-large {
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.detail-mark-row.is-large h3 {
+  margin: 0 0 4px;
+}
+
+.detail-skill-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.detail-skill-head span {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  background: rgba(239, 234, 226, 0.9);
+  font-size: 10px;
+}
+
+.detail-skill-head strong {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.detail-skill-head b {
+  margin-left: auto;
+  color: var(--coral-deep);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.detail-skill-brief {
+  margin: 12px 0 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  color: var(--coral-deep);
+  background: rgba(251, 235, 232, 0.8);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.detail-note {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.detail-flavor {
+  margin: 18px 0;
+  padding-left: 12px;
+  border-left: 2px solid rgba(185, 79, 94, 0.4);
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.detail-tag-seal {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  margin: 8px auto 12px;
+  border: 2px solid rgba(185, 79, 94, 0.5);
+  border-radius: 10px;
+  color: var(--coral-deep);
+  font-family: var(--font-display);
+  font-size: 42px;
+}
+
+.detail-card h3,
+.detail-tag-card h3 {
+  text-align: center;
+}
+
+.detail-card .primary-button {
+  display: block;
+  margin: 18px auto 0;
+}
+
+.android-app .detail-card {
+  width: min(1180px, 94vw);
+  padding: 34px 42px;
+}
+
+.android-app .detail-hero h3 {
+  font-size: 56px;
+}
+
+.android-app .detail-passive p,
+.android-app .detail-mark-row p,
+.android-app .detail-skill-row p,
+.android-app .detail-skill-desc {
+  font-size: 20px;
+}
+
+.android-app .detail-skill-head strong {
+  font-size: 28px;
+}
+
+.android-app .detail-skill-head b {
+  font-size: 26px;
+}
+
+.android-app .detail-skill-brief {
+  font-size: 18px;
+}
+
+.android-app .detail-hero img {
+  width: 150px;
+  height: 200px;
+}
+
+.detail-hero h3,
+.detail-skill-head h3,
+.detail-skill-head strong {
+  text-align: left;
+}
+
+.tag-detail-card h3,
+.tag-detail-card .detail-skill-desc,
+.tag-detail-card .detail-flavor {
+  text-align: center;
+}
+
+.android-app .detail-card p,
+.android-app .detail-card .detail-skill-desc {
+  line-height: 1.85;
+}
+
+.android-app .skill-button .skill-brief {
+  font-size: 10px;
+}
+
+.android-app .battle-log p {
+  font-size: 9px;
+}
+
+/* ================================================================== */
+/* v2.2 重做：生命值属性 / 技能冷却与变体 / 印记上限                    */
+/* ================================================================== */
+
+.char-stat-grid.is-hp-only {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.char-stat-grid strong.stat-text {
+  font-size: clamp(11px, 0.95vw, 14px);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.55;
+}
+
+.select-card-stats .stat-text {
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.detail-stat-row.is-hp-only {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.detail-stat-row b.stat-text {
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.skill-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 2px;
+  padding-right: 30px;
+}
+
+.skill-cd-tag,
+.skill-variant-tag,
+.skill-req {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 6.5px;
+  font-style: normal;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.skill-cd-tag {
+  color: #7a6470;
+  background: rgba(240, 234, 230, 0.95);
+}
+
+.skill-cd-tag.is-cooling {
+  color: #8a4a5c;
+  background: rgba(250, 226, 231, 0.95);
+}
+
+.skill-cd-tag.is-ready {
+  color: #5f5496;
+  background: rgba(238, 233, 255, 0.92);
+}
+
+.skill-variant-tag {
+  color: #8a5a12;
+  background: rgba(250, 238, 205, 0.95);
+}
+
+.skill-req {
+  color: #8a3030;
+  background: rgba(252, 230, 228, 0.95);
+}
+
+.skill-button.is-cooling {
+  border-color: rgba(138, 74, 92, 0.28);
+}
+
+.skill-button.is-variant {
+  border-style: dashed;
+}
+
+.skill-button.is-variant::before {
+  opacity: 0.6;
+}
+
+.skill-detail-head .skill-cd-tag,
+.skill-detail-head .skill-variant-tag,
+.detail-skill-head .skill-cd-tag,
+.detail-skill-head .skill-variant-tag {
+  margin-left: 2px;
+}
+
+.skill-detail.is-variant,
+.detail-skill-row.is-variant {
+  border-left: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  padding-left: 10px;
+}
+
+.android-app .skill-cd-tag,
+.android-app .skill-variant-tag,
+.android-app .skill-req {
+  font-size: 9px;
+  padding: 2px 7px;
+}
+
+.android-app .skill-tags {
+  padding-right: 42px;
+  gap: 4px;
+}
+
+.android-app .char-stat-grid strong.stat-text,
+.android-app .detail-stat-row b.stat-text {
+  font-size: 15px;
+}
+
+/* ================================================================== */
+/* Android APK v2.2：屏幕适配 + 重要 UI 增大                            */
+/* 虚拟视口 1600 宽；适配 16:9 ~ 20:9 横屏，并给刘海/圆角留安全区。      */
+/* 战斗关键信息（血量、点数、技能、日志、提示）字号上调约 20%~40%。      */
+/* ================================================================== */
+
+/* ---------- 安全区与整体高度（防 20:9 手机底部裁切） ---------- */
+body.android-app .screen.is-active {
+  animation: none;
+}
+
+body.android-app .screen-battle {
+  gap: 3px;
+  padding: 4px calc(14px + env(safe-area-inset-right)) 5px calc(14px + env(safe-area-inset-left));
+}
+
+body.android-app .screen-page {
+  padding: 9px calc(16px + env(safe-area-inset-right)) 6px calc(16px + env(safe-area-inset-left));
+}
+
+/* 角色图鉴内容较长：允许纵向滑动，避免小屏裁切 */
+body.android-app #screen-characters.screen-page {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.android-app #screen-characters::-webkit-scrollbar {
+  width: 6px;
+}
+
+body.android-app #screen-characters::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(104, 79, 94, 0.22);
+}
+
+/* 首页 / 选角 / 模式在超短屏（21:9）允许纵向滑动，避免裁切 */
+body.android-app #screen-home,
+body.android-app #screen-select.screen-page,
+body.android-app #screen-mode.screen-page {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.android-app #screen-home::-webkit-scrollbar,
+body.android-app #screen-select::-webkit-scrollbar,
+body.android-app #screen-mode::-webkit-scrollbar {
+  width: 6px;
+}
+
+body.android-app #screen-home::-webkit-scrollbar-thumb,
+body.android-app #screen-select::-webkit-scrollbar-thumb,
+body.android-app #screen-mode::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(104, 79, 94, 0.22);
+}
+
+body.android-app .screen-battle .arena {
+  gap: 8px;
+}
+
+body.android-app .arena-center {
+  gap: 6px;
+}
+
+/* ---------- 顶部：回合 / 签运 ---------- */
+body.android-app .battle-round-pill {
+  padding: 5px 12px;
+}
+
+body.android-app .round-label {
+  font-size: 9.5px;
+}
+
+body.android-app .battle-round-pill strong {
+  font-size: 26px;
+}
+
+body.android-app .round-total {
+  font-size: 10.5px;
+}
+
+body.android-app .battle-mode-badge {
+  padding: 4px 9px;
+  font-size: 9.5px;
+}
+
+body.android-app .tag-banner-name {
+  font-size: 12.5px;
+}
+
+body.android-app .tag-banner-effect {
+  font-size: 11px;
+}
+
+body.android-app .tag-banner-effect .num {
+  font-size: 11.5px;
+}
+
+/* ---------- 角色条：姓名 / 血量 / 印记 / 混沌 / 点数 ---------- */
+body.android-app .combatant {
+  min-height: 58px;
+  padding: 4px 12px;
+  gap: 10px;
+}
+
+body.android-app .combatant-avatar {
+  width: 50px;
+  height: 50px;
+}
+
+body.android-app .combatant-avatar .avatar-glyph,
+body.android-app .combatant-avatar span {
+  font-size: 23px;
+}
+
+body.android-app .combatant-title {
+  display: none;
+}
+
+body.android-app .combatant-name-row {
+  gap: 6px;
+}
+
+body.android-app .combatant-name-row strong {
+  font-size: 24px;
+}
+
+body.android-app .side-tag {
+  padding: 2px 7px;
+  font-size: 9.5px;
+}
+
+body.android-app .passive-chip {
+  font-size: 9.5px;
+}
+
+body.android-app .hp-row {
+  margin-top: 3px;
+  margin-bottom: 1px;
+}
+
+body.android-app .hp-bar {
+  height: 12px;
+}
+
+body.android-app .hp-text {
+  min-width: 100px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+body.android-app .combatant-stats {
+  margin-top: 2px;
+  gap: 2px 10px;
+}
+
+body.android-app .combatant-stats span {
+  font-size: 9.5px;
+}
+
+body.android-app .combatant-stats b {
+  font-size: 12px;
+}
+
+body.android-app .combatant-status-row {
+  margin-top: 3px;
+  gap: 5px;
+}
+
+body.android-app .mark-chip {
+  padding: 2px 6px;
+  font-size: 9.5px;
+}
+
+body.android-app .mark-chip i {
+  font-size: 10.5px;
+}
+
+body.android-app .chaos-badge {
+  height: 22px;
+  padding: 2px 8px;
+}
+
+body.android-app .chaos-badge-label {
+  font-size: 8px;
+}
+
+body.android-app .chaos-badge b {
+  font-size: 16px;
+}
+
+body.android-app .chaos-badge small {
+  font-size: 9px;
+}
+
+body.android-app .chaos-effect-chip {
+  font-size: 9px;
+}
+
+body.android-app .shield-chip {
+  font-size: 9px;
+}
+
+body.android-app .point-crystal {
+  min-width: 84px;
+  padding: 3px 10px;
+}
+
+body.android-app .point-crystal span {
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+body.android-app .point-crystal strong {
+  font-size: 29px;
+}
+
+body.android-app .point-crystal small {
+  font-size: 9.5px;
+}
+
+/* ---------- 中央舞台 / 提示 / 日志 ---------- */
+body.android-app .turn-prompt {
+  font-size: 13px;
+  padding: 4px 14px;
+}
+
+body.android-app .stage-line {
+  font-size: 13px;
+}
+
+body.android-app .stage-last {
+  font-size: 10px;
+}
+
+body.android-app .battle-log p {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+body.android-app .log-line {
+  padding: 2px 0;
+}
+
+body.android-app .order-card p {
+  font-size: 10px;
+}
+
+body.android-app .hint-card p {
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* ---------- 签途条（次要信息，适当收紧让位给技能栏） ---------- */
+body.android-app .route-strip {
+  padding: 4px 10px 5px;
+}
+
+body.android-app .route-strip-title {
+  font-size: 10.5px;
+}
+
+body.android-app .route-strip-meta {
+  font-size: 9px;
+}
+
+body.android-app .route-cell {
+  height: 30px;
+}
+
+body.android-app .cell-base {
+  font-size: 13px;
+}
+
+/* ---------- 底部技能栏：最重要，明显放大 ---------- */
+body.android-app .player-dock {
+  grid-template-columns: minmax(300px, 0.86fr) minmax(0, 1.7fr);
+  gap: 8px;
+}
+
+body.android-app .action-zone {
+  gap: 6px;
+}
+
+body.android-app .skill-bar {
+  gap: 6px;
+}
+
+body.android-app .skill-button {
+  padding: 4px 8px 5px;
+}
+
+body.android-app .skill-kind {
+  font-size: 9px;
+}
+
+body.android-app .skill-cost b {
+  font-size: 19px;
+}
+
+body.android-app .skill-cost small {
+  font-size: 10px;
+}
+
+body.android-app .skill-name {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+body.android-app .skill-brief {
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+body.android-app .skill-lock {
+  right: 6px;
+  bottom: 4px;
+  font-size: 8.5px;
+}
+
+body.android-app .skill-tags {
+  padding-right: 38px;
+  gap: 4px;
+}
+
+body.android-app .skill-cd-tag,
+body.android-app .skill-variant-tag,
+body.android-app .skill-req {
+  padding: 1.5px 6px;
+  font-size: 8.5px;
+}
+
+/* 同技能重复使用费用递增提示（恢复旧规则） */
+.skill-tags .skill-escalation {
+  position: static;
+  left: auto;
+  bottom: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #8f5e18;
+  background: rgba(249, 235, 200, 0.95);
+  font-size: 7px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+body.android-app .skill-tags .skill-escalation {
+  padding: 1.5px 7px;
+  font-size: 9px;
+}
+
+body.android-app .action-side {
+  width: 116px;
+}
+
+body.android-app .end-turn-button {
+  gap: 3px;
+  padding: 8px 6px;
+}
+
+body.android-app .end-turn-button span {
+  font-size: 14px;
+}
+
+body.android-app .end-turn-button small {
+  font-size: 8.5px;
+  line-height: 1.3;
+}
+
+/* 伤害数字略放大 */
+body.android-app .damage-number b {
+  font-size: 30px;
+}
+
+body.android-app .damage-number.is-crit b {
+  font-size: 38px;
+}
+
+/* ---------- 首页 / 图鉴 / 选角 的重要文字 ---------- */
+body.android-app .home-lead {
+  font-size: 15px;
+}
+
+body.android-app .home-cast-name {
+  font-size: 14px;
+}
+
+body.android-app .home-cast-alias {
+  font-size: 9.5px;
+}
+
+body.android-app .sign-chip {
+  padding: 3px 11px;
+  font-size: 10.5px;
+}
+
+body.android-app .home-footnote {
+  font-size: 10px;
+}
+
+body.android-app .char-passive p {
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+body.android-app .char-passive strong {
+  font-size: 12px;
+}
+
+body.android-app .char-stat-grid span {
+  font-size: 9px;
+}
+
+body.android-app .char-stat-grid strong {
+  font-size: 19px;
+}
+
+body.android-app .char-mark-chip {
+  font-size: 9.5px;
+}
+
+body.android-app .char-mark-chip small {
+  font-size: 8px;
+}
+
+body.android-app .char-index,
+body.android-app .char-element,
+body.android-app .char-art-label {
+  font-size: 8px;
+}
+
+body.android-app .char-title {
+  font-size: 11px;
+}
+
+body.android-app .select-card-name {
+  font-size: 27px;
+}
+
+body.android-app .select-card-title {
+  font-size: 10.5px;
+}
+
+body.android-app .select-card-stats span {
+  font-size: 9.5px;
+}
+
+body.android-app .select-note {
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+body.android-app .select-confirm span {
+  font-size: 16px;
+}
+
+body.android-app .select-confirm small {
+  font-size: 8.5px;
+}
+
+/* ---------- 20:9 窄高屏再收紧一点（高度 ≤ 700 虚拟像素） ---------- */
+@media (max-height: 700px) {
+  body.android-app .combatant {
+    min-height: 54px;
+    padding: 3px 10px;
+  }
+
+  body.android-app .combatant-avatar {
+    width: 46px;
+    height: 46px;
+  }
+
+  body.android-app .point-crystal strong {
+    font-size: 26px;
+  }
+
+  body.android-app .route-cell {
+    height: 26px;
+  }
+
+  body.android-app .skill-button {
+    padding: 3px 8px 4px;
+  }
+
+  body.android-app .skill-name {
+    font-size: 18.5px;
+  }
+
+  body.android-app .skill-brief {
+    font-size: 10px;
+  }
+
+  body.android-app .battle-log p {
+    font-size: 10.5px;
+  }
+}
+
+
