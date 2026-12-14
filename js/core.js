@@ -223,6 +223,7 @@
       effects: { player: [], enemy: [] },
       shields: { player: 0, enemy: 0 },
       pendingForcedEnd: false,
+      altUltPending: { player: false, enemy: false },
       winner: null,
       result: null,
       logs: [],
@@ -256,7 +257,7 @@
       text: text,
       tone: tone || 'system'
     });
-    if (state.logs.length > 120) state.logs.shift();
+    if (state.logs.length > 2000) state.logs.shift();
   }
 
   /* ------------------------------------------------------------------ */
@@ -462,8 +463,12 @@
       resetUltimateCooldowns(state, side);
       detail = '终结技冷却已清除';
     } else if (effect.type === 'skipTurn') {
-      state.skipTurns[side] = (state.skipTurns[side] || 0) + 1;
-      state.pendingForcedEnd = true;
+      // 当前行动者：立即结束本回合并跳过下回合；非行动者：若本回合尚未行动，
+      // 需要跳过“本回合剩余行动 + 下回合”两次，若已行动则只跳过下回合。
+      let skipAdd = 1;
+      if (state.phase !== side && !state.acted[side]) skipAdd = 2;
+      state.skipTurns[side] = (state.skipTurns[side] || 0) + skipAdd;
+      if (state.phase === side) state.pendingForcedEnd = true;
       addEffect(state, side, {
         id: def.id,
         kind: def.kind,
@@ -598,9 +603,11 @@
   function tryTimeBullet(state, fighter) {
     const passive = fighter.char.passive;
     if (!passive || passive.type !== 'timeBullet') return false;
+    if (fighter.flags.timeBulletUsed) return false; // 免死机制整场仅一次
     const layers = getMark(fighter, 'clockbullet');
     if (layers < 1) return false;
     const opponent = fighter.side === 'player' ? state.enemy : state.player;
+    fighter.flags.timeBulletUsed = true;
     setMark(fighter, 'clockbullet', 0);
     pushLog(
       state,
@@ -686,7 +693,12 @@
     if (attackerSide === 'player') state.stats.playerDamage += amount;
     else state.stats.enemyDamage += amount;
     applyOnTakingDamage(state, target);
-    if (target.hp <= 0) out.killed = true;
+    if (target.hp <= 0) {
+      out.killed = true;
+    } else {
+      // 受到伤害时增加 1 点混沌值（每个伤害事件 +1）
+      gainChaos(state, target.side, 1);
+    }
     return out;
   }
 
@@ -827,6 +839,7 @@
       first = mods.firstSide;
       tie = false;
     }
+    if (nextIndex === 0) state.firstRoundFirst = first;
 
     state.round = {
       index: nextIndex,
@@ -851,6 +864,11 @@
     state.turn = first;
     state.phase = first;
 
+    // 回合切换时保留挽昼的终结技·改状态（避免被混沌/回合结束流程覆盖）
+    if (state.altUltPending) {
+      if (state.altUltPending.player) state.player.flags.altUlt = true;
+      if (state.altUltPending.enemy) state.enemy.flags.altUlt = true;
+    }
     applyRoundStartMarks(state, 'player');
     applyRoundStartMarks(state, 'enemy');
 
@@ -971,7 +989,7 @@
         const alt = (char.skills || []).find(function (skill) { return skill.id === 'wanqing_flag_alt'; });
         if (alt) list[0] = alt;
       }
-      if (actor.flags.altUlt) {
+      if (actor.flags.altUlt || (state.altUltPending && state.altUltPending[side])) {
         const alt = (char.skills || []).find(function (skill) { return skill.slot === 'ultimate' && skill.variant; });
         if (alt) list[2] = alt;
       }
@@ -1163,11 +1181,13 @@
   /** 【时之弹】满 12 层后再次获得标记：不叠加，自动发动终结技（无视冷却）。 */
   function triggerClockworkOverflow(state, actor, target) {
     setMark(actor, 'clockbullet', 0);
+    const ultSkill = (actor.char.skills || []).find(function (skill) { return skill.type === 'ultimate'; });
+    const ultBase = ultSkill && typeof ultSkill.damage === 'number' ? ultSkill.damage : 25;
     let multiplier = 1 + getEffectStat(state, actor.side, 'skillDmg');
     if (actor.side === 'player' && state.tag && state.tag.dmgBonus) multiplier *= 1 + state.tag.dmgBonus;
     if (target.side === 'player' && state.tag && state.tag.dmgTaken) multiplier *= 1 + state.tag.dmgTaken;
     multiplier *= Math.max(0, 1 + getEffectStat(state, target.side, 'dmgTaken'));
-    const damage = ceilInt(25 * multiplier * 0.5); // 自动终结技伤害减半（向上取整）
+    const damage = ceilInt(ultBase * multiplier * 0.5); // 自动终结技伤害减半（向上取整）
     const result = applyDamage(state, actor.side, target, damage);
     pushLog(
       state,
@@ -1217,6 +1237,7 @@
     if (!skill) return null;
     const check = getSkillAvailability(state, side, skill);
     if (!check.ok) return null;
+    const noDamage = !!skill.noDamage;
 
     const roundNo = state.round.number;
     const cost = getSkillCost(state, side, skill);
@@ -1230,6 +1251,21 @@
     state.stats.actions += 1;
     const useIndex = getSkillUseCount(state, side, skill) + 1;
     state.uses[side][skill.id] = useIndex;
+
+    // 形态切换（挽昼）：在伤害/混沌/回合结束前先锁定，避免后续流程丢失进阶状态
+    if (skill.switchAlt) {
+      if (getMark(actor, skill.switchAlt.id) >= (skill.switchAlt.consume || 1)) {
+        setMark(actor, skill.switchAlt.id, getMark(actor, skill.switchAlt.id) - (skill.switchAlt.consume || 1));
+        actor.flags.altUlt = true;
+        state.altUltPending[side] = true;
+        pushLog(state, sideLabel(side) + '消耗 1 层【旗令】，终结技进阶为【终结技·改】。', 'buff');
+      }
+    }
+    if (skill.revertAlt) {
+      actor.flags.altUlt = false;
+      state.altUltPending[side] = false;
+      pushLog(state, sideLabel(side) + '的终结技恢复为【终结技】。', 'system');
+    }
 
     // 资源消耗
     let chakraSpent = 0;
@@ -1257,7 +1293,9 @@
     // 基础伤害
     let hits = [];
     let baseDamage = 0;
-    if (skill.clones) {
+    if (noDamage) {
+      baseDamage = 0;
+    } else if (skill.clones) {
       const cloneCount = ceilInt((paid.fromBase || 0) * (skill.clones.perPoints || 0.5));
       for (let i = 0; i < cloneCount; i += 1) {
         const dmg = randomInt(state.rng, skill.clones.min, skill.clones.max);
@@ -1276,61 +1314,67 @@
 
     // 概率暴击（暗影终结技）
     let critCount = 0;
-    if (skill.critChance && state.rng() < skill.critChance) {
+    if (!noDamage && skill.critChance && state.rng() < skill.critChance) {
       baseDamage = skill.critDamage || baseDamage;
       critCount = 1;
     }
 
     // 引爆目标印记
-    const consumed = consumeTargetMarks(state, actor, target, skill);
+    const consumed = noDamage ? { damage: 0, details: [] } : consumeTargetMarks(state, actor, target, skill);
 
     // 旗令类：消耗印记并倍化本次技能伤害
     let flagApplied = false;
     const flagSpec = skill.flagMultiplier;
-    if (flagSpec && getMark(actor, flagSpec.id) >= (flagSpec.consume || 1)) {
+    if (!noDamage && flagSpec && getMark(actor, flagSpec.id) >= (flagSpec.consume || 1)) {
       setMark(actor, flagSpec.id, getMark(actor, flagSpec.id) - (flagSpec.consume || 1));
       flagApplied = true;
     }
 
-    let totalBase = baseDamage + consumed.damage + (state.permSkillDmg[side] || 0);
+    let totalBase = noDamage ? 0 : baseDamage + consumed.damage + (state.permSkillDmg[side] || 0);
     if (flagApplied) totalBase *= flagSpec.multiplier || 2;
 
-    // 倍率
-    let multiplier = 1 + getEffectStat(state, side, 'skillDmg');
-    const nextDmg = getNextEffectValue(state, side, 'nextDamage');
-    if (nextDmg) {
-      multiplier *= Math.max(0, 1 + nextDmg);
-      consumeEffectsOfType(state, side, 'nextDamage');
-    }
-    const typeBonus = getNextTypeBonus(state, side, skill.type);
-    if (typeBonus) {
-      multiplier *= 1 + typeBonus;
-      consumeEffectsOfType(state, side, 'nextTypeDamage');
-    }
+    // 倍率（不造成伤害的技能：一切增伤无效，也不消耗蓄势/战意等增伤效果）
+    let multiplier = 1;
     let tagDamageApplied = false;
-    if (side === 'player' && state.tag && state.tag.dmgBonus) {
-      multiplier *= 1 + state.tag.dmgBonus;
-      tagDamageApplied = true;
-    }
     let tagTakenApplied = false;
-    if (target.side === 'player' && state.tag && state.tag.dmgTaken) {
-      multiplier *= 1 + state.tag.dmgTaken;
-      tagTakenApplied = true;
+    let effectDmgTaken = 0;
+    if (!noDamage) {
+      multiplier = 1 + getEffectStat(state, side, 'skillDmg');
+      const nextDmg = getNextEffectValue(state, side, 'nextDamage');
+      if (nextDmg) {
+        multiplier *= Math.max(0, 1 + nextDmg);
+        consumeEffectsOfType(state, side, 'nextDamage');
+      }
+      const typeBonus = getNextTypeBonus(state, side, skill.type);
+      if (typeBonus) {
+        multiplier *= 1 + typeBonus;
+        consumeEffectsOfType(state, side, 'nextTypeDamage');
+      }
+      if (side === 'player' && state.tag && state.tag.dmgBonus) {
+        multiplier *= 1 + state.tag.dmgBonus;
+        tagDamageApplied = true;
+      }
+      if (target.side === 'player' && state.tag && state.tag.dmgTaken) {
+        multiplier *= 1 + state.tag.dmgTaken;
+        tagTakenApplied = true;
+      }
+      effectDmgTaken = getEffectStat(state, target.side, 'dmgTaken');
+      if (effectDmgTaken) multiplier *= Math.max(0, 1 + effectDmgTaken);
     }
-    const effectDmgTaken = getEffectStat(state, target.side, 'dmgTaken');
-    if (effectDmgTaken) multiplier *= Math.max(0, 1 + effectDmgTaken);
 
-    const totalDamage = ceilInt(totalBase * multiplier);
-    const damageResult = applyDamage(state, side, target, totalDamage);
+    const totalDamage = noDamage ? 0 : ceilInt(totalBase * multiplier);
+    const damageResult = noDamage ? { damage: 0, absorbed: 0, protectedKind: null } : applyDamage(state, side, target, totalDamage);
     const actualDamage = damageResult.damage;
     const shieldAbsorbed = damageResult.absorbed;
 
     if (critCount > 0 && damageResult.damage > 0) state.stats.crits += critCount;
 
-    if (!hits.length) hits.push({ damage: actualDamage, crit: critCount > 0 });
-    else if (damageResult.damage !== baseDamage) {
-      // 分身伤害已逐段展示；若被护盾/免伤影响，把差额并入首段展示即可
-      if (damageResult.damage === 0) hits.forEach(function (hit) { hit.damage = 0; });
+    if (!noDamage) {
+      if (!hits.length) hits.push({ damage: actualDamage, crit: critCount > 0 });
+      else if (damageResult.damage !== baseDamage) {
+        // 分身伤害已逐段展示；若被护盾/免伤影响，把差额并入首段展示即可
+        if (damageResult.damage === 0) hits.forEach(function (hit) { hit.damage = 0; });
+      }
     }
 
     let healAmount = 0;
@@ -1361,19 +1405,6 @@
     if (skill.cd) {
       state.cooldowns[side][skill.id] = roundNo + skill.cd + 1;
     }
-    // 形态切换（挽昼）
-    if (skill.switchAlt) {
-      if (getMark(actor, skill.switchAlt.id) >= (skill.switchAlt.consume || 1)) {
-        setMark(actor, skill.switchAlt.id, getMark(actor, skill.switchAlt.id) - (skill.switchAlt.consume || 1));
-        actor.flags.altUlt = true;
-        pushLog(state, sideLabel(side) + '消耗 1 层【旗令】，终结技进阶为【终结技·改】。', 'buff');
-      }
-    }
-    if (skill.revertAlt) {
-      actor.flags.altUlt = false;
-      pushLog(state, sideLabel(side) + '的终结技恢复为【终结技】。', 'system');
-    }
-
     // 行动点换混沌
     gainChaos(state, side, paid.fromBase || 0);
 
@@ -1385,10 +1416,18 @@
 
     const typeLabel = DATA.SKILL_TYPE_LABEL[skill.type] || skill.type;
     const actorLabel = sideLabel(side);
-    let logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' +
-      (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '') +
-      (skill.cost === 'all' ? '（消耗全部 ' + cost + ' 点）' : '（消耗 ' + cost + ' 点）') +
-      '，造成 ' + actualDamage + ' 点伤害。';
+    let logText;
+    if (noDamage) {
+      logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' +
+        (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '') +
+        (skill.cost === 'all' ? '（消耗全部 ' + cost + ' 点）' : '（消耗 ' + cost + ' 点）') +
+        '，不造成伤害。';
+    } else {
+      logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' +
+        (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '') +
+        (skill.cost === 'all' ? '（消耗全部 ' + cost + ' 点）' : '（消耗 ' + cost + ' 点）') +
+        '，造成 ' + actualDamage + ' 点伤害。';
+    }
     pushLog(state, logText, side);
     if (shieldAbsorbed > 0) pushLog(state, '护盾抵挡了 ' + shieldAbsorbed + ' 点伤害。', 'buff');
     if (critCount > 0) pushLog(state, '暴击！「' + skill.name + '」额外爆发，造成 ' + actualDamage + ' 点伤害。', 'crit');
@@ -1465,37 +1504,39 @@
     const pointsSpent = skill.cost === 'all' ? (state.pools[side] || 0) : cost;
 
     let expected = 0;
-    if (skill.clones) {
-      const count = ceilInt(pointsSpent * (skill.clones.perPoints || 0.5));
-      expected = count * ((skill.clones.min + skill.clones.max) / 2);
-    } else if (skill.damagePerSpentMark) {
-      const owned = skill.damagePerSpentMark.id === 'chakra'
-        ? getMark(actor, 'chakra')
-        : getMark(actor, skill.damagePerSpentMark.id);
-      expected = (skill.damage || 0) + owned * (skill.damagePerSpentMark.ratio || 0);
-    } else {
-      expected = skill.damage || 0;
-    }
+    if (!skill.noDamage) {
+      if (skill.clones) {
+        const count = ceilInt(pointsSpent * (skill.clones.perPoints || 0.5));
+        expected = count * ((skill.clones.min + skill.clones.max) / 2);
+      } else if (skill.damagePerSpentMark) {
+        const owned = skill.damagePerSpentMark.id === 'chakra'
+          ? getMark(actor, 'chakra')
+          : getMark(actor, skill.damagePerSpentMark.id);
+        expected = (skill.damage || 0) + owned * (skill.damagePerSpentMark.ratio || 0);
+      } else {
+        expected = skill.damage || 0;
+      }
 
-    (skill.consumeTargetMarks || []).forEach(function (consume) {
-      expected += getMark(target, consume.id) * (consume.perStack || 0);
-    });
-    if (skill.flagMultiplier && getMark(actor, skill.flagMultiplier.id) >= (skill.flagMultiplier.consume || 1)) {
-      expected *= skill.flagMultiplier.multiplier || 2;
-    }
-    expected += state.permSkillDmg[side] || 0;
-    if (skill.critChance) {
-      expected = expected * (1 - skill.critChance) + (skill.critDamage || expected) * skill.critChance;
-    }
+      (skill.consumeTargetMarks || []).forEach(function (consume) {
+        expected += getMark(target, consume.id) * (consume.perStack || 0);
+      });
+      if (skill.flagMultiplier && getMark(actor, skill.flagMultiplier.id) >= (skill.flagMultiplier.consume || 1)) {
+        expected *= skill.flagMultiplier.multiplier || 2;
+      }
+      expected += state.permSkillDmg[side] || 0;
+      if (skill.critChance) {
+        expected = expected * (1 - skill.critChance) + (skill.critDamage || expected) * skill.critChance;
+      }
 
-    let multiplier = 1 + getEffectStat(state, side, 'skillDmg');
-    const nextDmg = getNextEffectValue(state, side, 'nextDamage');
-    if (nextDmg) multiplier *= Math.max(0, 1 + nextDmg);
-    multiplier *= 1 + getNextTypeBonus(state, side, skill.type);
-    if (side === 'player' && state.tag && state.tag.dmgBonus) multiplier *= 1 + state.tag.dmgBonus;
-    if (target.side === 'player' && state.tag && state.tag.dmgTaken) multiplier *= 1 + state.tag.dmgTaken;
-    multiplier *= 1 + getEffectStat(state, target.side, 'dmgTaken');
-    expected = ceilInt(expected * multiplier);
+      let multiplier = 1 + getEffectStat(state, side, 'skillDmg');
+      const nextDmg = getNextEffectValue(state, side, 'nextDamage');
+      if (nextDmg) multiplier *= Math.max(0, 1 + nextDmg);
+      multiplier *= 1 + getNextTypeBonus(state, side, skill.type);
+      if (side === 'player' && state.tag && state.tag.dmgBonus) multiplier *= 1 + state.tag.dmgBonus;
+      if (target.side === 'player' && state.tag && state.tag.dmgTaken) multiplier *= 1 + state.tag.dmgTaken;
+      multiplier *= 1 + getEffectStat(state, target.side, 'dmgTaken');
+      expected = ceilInt(expected * multiplier);
+    }
 
     let heal = 0;
     if (skill.heal) {
@@ -1557,20 +1598,48 @@
     return plan.length ? plan[0] : null;
   }
 
+  /** 平衡测试用中性签运：不提供任何点数/伤害/混沌加成。 */
+  function neutralTag() {
+    return {
+      id: 'neutral',
+      name: '平',
+      seal: '平',
+      tone: 'ink',
+      weight: 1,
+      cellMod: 0,
+      dmgBonus: 0,
+      dmgTaken: 0,
+      chaosBuffBonus: 0,
+      chaosDebuffBonus: 0,
+      effectHtml: '平衡测试：无签运加成',
+      short: '无加成',
+      flavor: ''
+    };
+  }
+
   /** 用于平衡测试的自动对局。 */
   function autoBattle(config) {
     const options = config || {};
     const rng = options.rng || createRng(Date.now() & 0xffffffff);
+    const neutral = !!options.neutral;
+    const fixedPoints = options.fixedPoints != null ? options.fixedPoints : 8;
     let routes = null;
-    if (!options.playerRoute || !options.enemyRoute) routes = generateRoutes(rng);
-    const tag = options.tag || DATA.getTag(options.tagId) || drawTag(rng);
+    if (neutral) {
+      // 平衡测试：双方每回合固定相同点数，且取消签运/混沌影响。
+      const flat = [];
+      for (let i = 0; i < ROUTE_LENGTH; i += 1) flat.push(fixedPoints);
+      routes = [flat.slice(), flat.slice()];
+    } else if (!options.playerRoute || !options.enemyRoute) {
+      routes = generateRoutes(rng);
+    }
+    const tag = neutral ? neutralTag() : (options.tag || DATA.getTag(options.tagId) || drawTag(rng));
     const state = createBattle({
       playerChar: options.playerChar,
       playerCharId: options.playerCharId,
       enemyChar: options.enemyChar,
       enemyCharId: options.enemyCharId,
       playerRoute: options.playerRoute || (routes ? routes[0] : null),
-      enemyRoute: options.enemyRoute || (routes ? routes[Math.floor(rng() * DATA.ROUTE_COUNT)] : null),
+      enemyRoute: options.enemyRoute || (neutral ? routes[1] : (routes ? routes[Math.floor(rng() * DATA.ROUTE_COUNT)] : null)),
       tag: tag,
       rng: rng,
       maxRounds: options.maxRounds
@@ -1582,6 +1651,11 @@
       guard += 1;
       const side = state.phase;
       if (side !== 'player' && side !== 'enemy') break;
+      if (neutral || options.noChaos) {
+        // 平衡测试：让混沌值永远达不到阈值，避免混沌效果影响结果。
+        state.chaos.player = -1000000;
+        state.chaos.enemy = -1000000;
+      }
       const skill = chooseAiSkill(state);
       if (skill) {
         const acted = performAction(state, side, skill.id);

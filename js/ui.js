@@ -1308,7 +1308,7 @@
     if (!passive) return false;
     if (passive.type === 'substitution') return !fighter.flags.substitutionUsed;
     if (passive.type === 'timeBullet') {
-      return Core.getMark(fighter, 'clockbullet') >= 1;
+      return !fighter.flags.timeBulletUsed && Core.getMark(fighter, 'clockbullet') >= 1;
     }
     return true;
   }
@@ -1321,8 +1321,11 @@
     }
     if (passive.type === 'timeBullet') {
       const count = Core.getMark(fighter, 'clockbullet');
+      if (fighter.flags.timeBulletUsed) {
+        return passive.name + '：时之弹 ' + count + ' / 12 层（本场免死已触发）';
+      }
       return passive.name + '：时之弹 ' + count + ' / 12 层' +
-        (count >= 12 ? '（满层，下次获得将自动终结技）' : (count >= 1 ? '（致命伤害可触发免死效果）' : '（尚无层数）'));
+        (count >= 12 ? '（满层，下次获得将自动终结技）' : (count >= 1 ? '（致命伤害可触发免死效果，整场一次）' : '（尚无层数）'));
     }
     return passive.name + '：' + stripHtml(passive.descHtml);
   }
@@ -1528,7 +1531,7 @@
     const battle = App.battle;
     if (!battle) return;
     const log = $('#battle-log');
-    const entries = battle.logs.slice(-8);
+    const entries = battle.logs;
     log.innerHTML = entries.map(function (entry) {
       return '<div class="log-line tone-' + entry.tone + '"><span class="log-dot"></span><p>' + entry.text + '</p></div>';
     }).join('');
@@ -1776,6 +1779,9 @@
       later(function () {
         spawnHealNumber(damageLayer, event.heal, event.side);
       }, 220);
+    }
+    if (event.skill && event.skill.noDamage) {
+      spawnCombatTag(arena, '不造成伤害 · 仅凝聚七影', event.side === 'player' ? 'player' : 'enemy');
     }
     if (event.flagApplied) {
       spawnCombatTag(arena, '旗令增伤', event.side === 'player' ? 'player' : 'enemy');

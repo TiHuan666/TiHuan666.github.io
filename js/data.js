@@ -248,8 +248,8 @@
       kind: 'debuff',
       name: '重负',
       glyph: '重',
-      descHtml: '下回合开始时格子点数 <span class="num">-2</span>，持续 3 回合。',
-      effect: { type: 'cellPoints', value: -2, duration: 3, timing: 'next' }
+      descHtml: '从下回合开始，格子点数 <span class="num">-2</span>，持续 2 回合。',
+      effect: { type: 'cellPoints', value: -2, duration: 2, timing: 'next' }
     },
     {
       id: 'd_drain',
@@ -313,7 +313,7 @@
       difficulty: '血痕 · 续航',
       quote: '“别紧张，我只是想借一点月光——和你的血。”',
       lore: '古老血族的末裔，在月下经营着一座只招待亡者的蔷薇庭园。她喜欢优雅的猎物，也喜欢在最后一刻把猎物的生命据为己有。',
-      stats: { hp: 200 },
+      stats: { hp: 175 },
       passive: {
         type: 'bloodFeast',
         name: '血裔之宴',
@@ -348,11 +348,11 @@
           slot: 'normal',
           type: 'normal',
           name: '血吻',
-          cost: 2,
-          damage: 3,
+          cost: 3,
+          damage: 4,
           applyMarks: [{ id: 'scar', count: 1 }],
-          brief: '3 伤害 · 血痕 +1',
-          descHtml: '覆着血色的轻轻一吻。消耗 <span class="num">2</span> 点，造成 <span class="num">3</span> 点伤害，并为敌人叠加 <span class="num">1</span> 层【血痕】。'
+          brief: '4 伤害 · 血痕 +1',
+          descHtml: '覆着血色的轻轻一吻。消耗 <span class="num">3</span> 点，造成 <span class="num">4</span> 点伤害，并为敌人叠加 <span class="num">1</span> 层【血痕】。'
         },
         {
           id: 'vampire_crimson_waltz',
@@ -360,11 +360,11 @@
           type: 'enhanced',
           name: '猩红圆舞',
           cost: 5,
-          damage: 5,
-          heal: 5,
+          damage: 6,
+          heal: 4,
           applyMarks: [{ id: 'bloodprint', count: 1 }],
-          brief: '5 伤害 · 回复 5 · 血印 +1',
-          descHtml: '踏着猩红的节拍旋身斩出。消耗 <span class="num">5</span> 点，造成 <span class="num">5</span> 点伤害，回复 <span class="num">5</span> 点生命，并为敌人叠加 <span class="num">1</span> 层【血印】。'
+          brief: '6 伤害 · 回复 4 · 血印 +1',
+          descHtml: '踏着猩红的节拍旋身斩出。消耗 <span class="num">5</span> 点，造成 <span class="num">6</span> 点伤害，回复 <span class="num">4</span> 点生命，并为敌人叠加 <span class="num">1</span> 层【血印】。'
         },
         {
           id: 'vampire_blood_moon',
@@ -373,12 +373,12 @@
           name: '血月葬歌',
           cost: 8,
           cd: 1,
-          damage: 10,
-          heal: 10,
+          damage: 12,
+          heal: 8,
           healPerTargetMark: { id: 'bloodprint', pct: 0.5 },
           consumeTargetMarks: [{ id: 'bloodprint' }],
-          brief: '10 伤害 · 回复 10 · 引爆血印',
-          descHtml: '唤来一轮血月。消耗 <span class="num">8</span> 点，造成 <span class="num">10</span> 点伤害并回复 <span class="num">10</span> 点生命；引爆全部【血印】，每层【血印】使本次回血提高 <span class="num">50%</span>。使用后冷却 <span class="num">1</span> 回合。'
+          brief: '12 伤害 · 回复 8 · 引爆血印',
+          descHtml: '唤来一轮血月。消耗 <span class="num">8</span> 点，造成 <span class="num">12</span> 点伤害并回复 <span class="num">8</span> 点生命；引爆全部【血印】，每层【血印】使本次回血提高 <span class="num">50%</span>。使用后冷却 <span class="num">1</span> 回合。'
         }
       ]
     },
@@ -398,12 +398,12 @@
       difficulty: '七影 · 累积',
       quote: '“我只是一个路过的影之实力者，给我记好了。”',
       lore: '白天是看似普通的学生，夜里则扮演暗中守护世界的秘密强者。为了演好这场中二又浪漫的戏，他练就了一击定胜负的可怕爆发。',
-      stats: { hp: 250 },
+      stats: { hp: 220 },
       passive: {
         type: 'sevenShadows',
         name: '影之实力者',
-        descHtml: '【七影】最多 <span class="num">7</span> 层，每层在回合结束后对敌方造成 <span class="num">3</span> 点伤害，并为自身回复 <span class="num">2</span> 点生命，回合结束后保留。每回合开始时若格子点数达到 <span class="num">7</span> 点，获得 <span class="num">1</span> 层【金币】；自身受到伤害时消耗 <span class="num">1</span> 层【金币】，使自身所有技能伤害永久 <span class="num">+1</span>（整场战斗可叠加）。',
-        short: '七影回合末伤害/回复 · 金币累积增伤'
+        descHtml: '【七影】最多 <span class="num">7</span> 层，每层在回合结束后对敌方造成 <span class="num">3</span> 点伤害，并为自身回复 <span class="num">2</span> 点生命，回合结束后保留。每回合开始时若格子点数达到 <span class="num">7</span> 点，获得 <span class="num">1</span> 层【金币】；自身受到伤害时消耗 <span class="num">1</span> 层【金币】，使自身造成伤害的技能永久 <span class="num">+1</span>（整场战斗可叠加）；强化技「七影凝形」不造成伤害，金币与一切增伤对其无效。',
+        short: '七影回合末伤害/回复 · 金币累积增伤（强化技无效）'
       },
       marks: [
         {
@@ -424,7 +424,7 @@
           max: 999,
           unlimited: true,
           color: '#c9a227',
-          descHtml: '当格子点数达到 <span class="num">7</span> 点及以上时获得 <span class="num">1</span> 层。自身受到伤害时消耗 <span class="num">1</span> 层，使自身所有技能伤害永久 <span class="num">+1</span>（整场可叠加）。',
+          descHtml: '当格子点数达到 <span class="num">7</span> 点及以上时获得 <span class="num">1</span> 层。自身受到伤害时消耗 <span class="num">1</span> 层，使自身造成伤害的技能永久 <span class="num">+1</span>（整场可叠加）；强化技「七影凝形」不造成伤害，金币与一切增伤对其无效。',
           gainAtPoints: { min: 7, count: 1 },
           onTakingDamage: { consume: 1, skillDamage: 1 }
         }
@@ -436,19 +436,20 @@
           type: 'normal',
           name: '暗影一闪',
           cost: 3,
-          damage: 7,
-          brief: '7 伤害',
-          descHtml: '自阴影中递出一闪。消耗 <span class="num">3</span> 点，造成 <span class="num">7</span> 点伤害。'
+          damage: 5,
+          brief: '5 伤害',
+          descHtml: '自阴影中递出一闪。消耗 <span class="num">3</span> 点，造成 <span class="num">5</span> 点伤害。'
         },
         {
           id: 'shadow_silent_execution',
           slot: 'enhanced',
           type: 'enhanced',
           name: '七影凝形',
-          cost: 7,
+          cost: 8,
+          noDamage: true,
           applyMarks: [{ id: 'seven', count: 1 }],
-          brief: '获得 1 层七影',
-          descHtml: '于无声处唤出虚影。消耗 <span class="num">7</span> 点，自身获得 <span class="num">1</span> 层【七影】。'
+          brief: '获得 1 层七影（不造成伤害）',
+          descHtml: '于无声处唤出虚影。消耗 <span class="num">8</span> 点，自身获得 <span class="num">1</span> 层【七影】，<b>不造成任何伤害</b>；金币与一切增伤效果对其无效。'
         },
         {
           id: 'shadow_atomic',
@@ -457,11 +458,11 @@
           name: 'I AM ATOMIC',
           cost: 8,
           cd: 2,
-          damage: 15,
+          damage: 12,
           critChance: 0.30,
-          critDamage: 30,
-          brief: '15 伤害 · 30% 暴击 30',
-          descHtml: '将全部魔力压缩于剑尖。消耗 <span class="num">8</span> 点，造成 <span class="num">15</span> 点伤害；有 <span class="num">30%</span> 概率触发暴击，造成 <span class="num">30</span> 点伤害。使用后冷却 <span class="num">2</span> 回合。'
+          critDamage: 24,
+          brief: '12 伤害 · 30% 暴击 24',
+          descHtml: '将全部魔力压缩于剑尖。消耗 <span class="num">8</span> 点，造成 <span class="num">12</span> 点伤害；有 <span class="num">30%</span> 概率触发暴击，造成 <span class="num">24</span> 点伤害。使用后冷却 <span class="num">2</span> 回合。'
         }
       ]
     },
@@ -480,7 +481,7 @@
       difficulty: '查克拉 · 分身',
       quote: '“我从来不会在规则里认输，更不会在自己这里认输！”',
       lore: '木叶的吊车尾忍者，体内封印着九尾。越是被逼入绝境，他越能爆发出惊人的查克拉与意志。',
-      stats: { hp: 250 },
+      stats: { hp: 230 },
       passive: {
         type: 'substitution',
         name: '替身之术',
@@ -506,11 +507,11 @@
           slot: 'normal',
           type: 'normal',
           name: '体术·连踢',
-          cost: 2,
-          damage: 4,
+          cost: 3,
+          damage: 5,
           applyMarks: [{ id: 'chakra', count: 2 }],
-          brief: '4 伤害 · 查克拉 +2',
-          descHtml: '连续踢击。消耗 <span class="num">2</span> 点，造成 <span class="num">4</span> 点伤害，并获得 <span class="num">2</span> 层【查克拉】。'
+          brief: '5 伤害 · 查克拉 +2',
+          descHtml: '连续踢击。消耗 <span class="num">3</span> 点，造成 <span class="num">5</span> 点伤害，并获得 <span class="num">2</span> 层【查克拉】。'
         },
         {
           id: 'naruto_shadow_clone',
@@ -519,9 +520,9 @@
           name: '影分身之术',
           cost: 'all',
           chakraCost: 3,
-          clones: { perPoints: 1, min: 1, max: 5 },
+          clones: { perPoints: 1, min: 2, max: 5 },
           brief: '全部点数 + 3 查克拉 · 分身群袭',
-          descHtml: '消耗全部行动点与 <span class="num">3</span> 层【查克拉】，生成（全部点数）个影分身；每个分身对敌方随机造成 <span class="num">1~5</span> 点伤害（攻击后分身消失）。'
+          descHtml: '消耗全部行动点与 <span class="num">3</span> 层【查克拉】，生成（全部点数）个影分身；每个分身对敌方随机造成 <span class="num">2~5</span> 点伤害（攻击后分身消失）。'
         },
         {
           id: 'naruto_rasenshuriken',
@@ -531,10 +532,10 @@
           cost: 8,
           cd: 2,
           spendAllMarks: ['chakra'],
-          damage: 8,
+          damage: 10,
           damagePerSpentMark: { id: 'chakra', ratio: 2 },
-          brief: '8 点 + 全部查克拉 · 8 + 2×查克拉伤害',
-          descHtml: '消耗 <span class="num">8</span> 点与全部【查克拉】，召唤【九尾】，对敌方造成（<span class="num">8</span> + 查克拉层数 × <span class="num">2</span>）点伤害。使用后冷却 <span class="num">2</span> 回合。'
+          brief: '8 点 + 全部查克拉 · 10 + 2×查克拉伤害',
+          descHtml: '消耗 <span class="num">8</span> 点与全部【查克拉】，召唤【九尾】，对敌方造成（<span class="num">10</span> + 查克拉层数 × <span class="num">2</span>）点伤害。使用后冷却 <span class="num">2</span> 回合。'
         }
       ]
     },
@@ -553,11 +554,11 @@
       difficulty: '愿火 · 旗令',
       quote: '“「挽昼」——这个名字是世界的期许，也是我们三人并肩的承诺。”',
       lore: '初代虚狩之一，玛瑟尔集团时任首席执行官，也是邦布的发明者。林德薇恩、艾尔妲、德蕾琪娜三位一体，在长日将尽的战场上共同点亮燎源。',
-      stats: { hp: 240 },
+      stats: { hp: 260 },
       passive: {
         type: 'threeInOne',
         name: '三面一体',
-        descHtml: '【愿火】最多 <span class="num">3</span> 层，叠满时普通技能变为【普通技能·改】，使用后变回普通技能。【旗令】存在时，强化技消耗 <span class="num">1</span> 层使本次伤害翻倍（+100%）；终结技后消耗 <span class="num">1</span> 层，使终结技变为【终结技·改】，使用后变回。【烬痕】最多 <span class="num">3</span> 层，被强化技/终结技/终结技·改消耗，每层额外造成 <span class="num">2</span> 点伤害。',
+        descHtml: '【愿火】最多 <span class="num">3</span> 层，叠满时普通技能变为【普通技能·改】，使用后变回普通技能。【旗令】最多 <span class="num">3</span> 层，存在时强化技消耗 <span class="num">1</span> 层使本次伤害翻倍（+100%）；终结技后消耗 <span class="num">1</span> 层，使终结技变为【终结技·改】，使用后变回。【烬痕】最多 <span class="num">3</span> 层，被强化技/终结技/终结技·改消耗，每层额外造成 <span class="num">2</span> 点伤害。',
         short: '愿火进阶普攻 · 旗令强化技能 · 烬痕引爆'
       },
       marks: [
@@ -584,10 +585,9 @@
           name: '旗令',
           glyph: '旗',
           target: 'self',
-          max: 999,
-          unlimited: true,
+          max: 3,
           color: '#3e4397',
-          descHtml: '挽昼的军旗号令，无上限。强化技消耗 <span class="num">1</span> 层使本次伤害翻倍；终结技后消耗 <span class="num">1</span> 层使终结技变为【终结技·改】。'
+          descHtml: '挽昼的军旗号令，最多 <span class="num">3</span> 层。强化技消耗 <span class="num">1</span> 层使本次伤害翻倍；终结技后消耗 <span class="num">1</span> 层使终结技变为【终结技·改】。'
         }
       ],
       skills: [
@@ -610,11 +610,11 @@
           variantOf: 'wanqing_flag',
           name: '聚锋·燎原',
           cost: 0,
-          damage: 10,
+          damage: 13,
           consumeSelfMarks: ['wish'],
           applyMarks: [{ id: 'banner', count: 2 }],
-          brief: '不耗点 · 10 伤害 · 旗令 +2',
-          descHtml: '【普通技能·改】不消耗行动点；消耗自身全部【愿火】，造成 <span class="num">10</span> 点伤害，并为自身叠加 <span class="num">2</span> 层【旗令】。使用后变回普通技能。'
+          brief: '不耗点 · 13 伤害 · 旗令 +2',
+          descHtml: '【普通技能·改】不消耗行动点；消耗自身全部【愿火】，造成 <span class="num">13</span> 点伤害，并为自身叠加 <span class="num">2</span> 层【旗令】。使用后变回普通技能。'
         },
         {
           id: 'wanqing_torch',
@@ -622,11 +622,11 @@
           type: 'enhanced',
           name: '燃灯·永昼之炬',
           cost: 5,
-          damage: 6,
+          damage: 7,
           consumeTargetMarks: [{ id: 'ember', perStack: 2 }],
           flagMultiplier: { id: 'banner', consume: 1, multiplier: 2 },
-          brief: '6 伤害 · 引爆烬痕 · 旗令增伤',
-          descHtml: '艾尔妲点燃永昼之炬。消耗 <span class="num">5</span> 点，造成 <span class="num">6</span> 点伤害；消耗目标全部【烬痕】，每层额外造成 <span class="num">2</span> 点伤害；若自身拥有【旗令】，消耗 <span class="num">1</span> 层使本次伤害提高 <span class="num">100%</span>。'
+          brief: '7 伤害 · 引爆烬痕 · 旗令增伤',
+          descHtml: '艾尔妲点燃永昼之炬。消耗 <span class="num">5</span> 点，造成 <span class="num">7</span> 点伤害；消耗目标全部【烬痕】，每层额外造成 <span class="num">2</span> 点伤害；若自身拥有【旗令】，消耗 <span class="num">1</span> 层使本次伤害提高 <span class="num">100%</span>。'
         },
         {
           id: 'wanqing_rebirth',
@@ -635,11 +635,11 @@
           name: '此愿，重塑万象',
           cost: 8,
           cd: 2,
-          damage: 10,
+          damage: 12,
           consumeTargetMarks: [{ id: 'ember', perStack: 2 }],
           switchAlt: { id: 'banner', consume: 1, altId: 'wanqing_rebirth_alt' },
-          brief: '10 伤害 · 引爆烬痕 · 终结技进阶',
-          descHtml: '三人并肩，令万象重塑。消耗 <span class="num">8</span> 点，造成 <span class="num">10</span> 点伤害；消耗目标全部【烬痕】，每层额外造成 <span class="num">2</span> 点伤害；若自身拥有【旗令】，消耗 <span class="num">1</span> 层，终结技变为【终结技·改】。使用后冷却 <span class="num">2</span> 回合。'
+          brief: '12 伤害 · 引爆烬痕 · 终结技进阶',
+          descHtml: '三人并肩，令万象重塑。消耗 <span class="num">8</span> 点，造成 <span class="num">12</span> 点伤害；消耗目标全部【烬痕】，每层额外造成 <span class="num">2</span> 点伤害；若自身拥有【旗令】，消耗 <span class="num">1</span> 层，终结技变为【终结技·改】。使用后冷却 <span class="num">2</span> 回合。'
         },
         {
           id: 'wanqing_rebirth_alt',
@@ -649,11 +649,11 @@
           variantOf: 'wanqing_rebirth',
           name: '万象归烬',
           cost: 0,
-          damage: 15,
+          damage: 17,
           consumeTargetMarks: [{ id: 'ember', perStack: 2 }],
           revertAlt: true,
-          brief: '不耗点 · 15 伤害 · 引爆烬痕 · 无冷却',
-          descHtml: '【终结技·改】不消耗行动点，造成 <span class="num">15</span> 点伤害；消耗目标全部【烬痕】，每层额外造成 <span class="num">2</span> 点伤害。无冷却，使用后变回【终结技】。'
+          brief: '不耗点 · 17 伤害 · 引爆烬痕 · 无冷却',
+          descHtml: '【终结技·改】不消耗行动点，造成 <span class="num">17</span> 点伤害；消耗目标全部【烬痕】，每层额外造成 <span class="num">2</span> 点伤害。无冷却，使用后变回【终结技】。'
         }
       ]
     },
@@ -672,12 +672,12 @@
       difficulty: '时之弹 · 免死',
       quote: '“「精灵」？不，我是……时崎狂三。请多指教。”',
       lore: '出现在来禅高中的神秘转学生，左眼是时钟，右眼是绯红。她以刻刻帝操纵时间，收集时间、玩弄时间，也在时间的尽头等待某个答案。',
-      stats: { hp: 250 },
+      stats: { hp: 225 },
       passive: {
         type: 'timeBullet',
         name: '刻刻帝',
-        descHtml: '【时之弹】最多 <span class="num">12</span> 层。达到 <span class="num">12</span> 层后再获得标记时不再叠加，并自动发动【终结技】（伤害减半，无需冷却）。拥有至少 <span class="num">1</span> 层【时之弹】时，受到致命伤害会消耗全部层数并免疫该次伤害，按消耗层数获得对应效果：<br><b>1</b> 下回合必定先手；<b>2</b> 敌人下回合点数变为 1；<b>3</b> 立刻获得等同于下回合的点数；<b>4</b> 回复 8 点生命；<b>5</b> 立刻获得等同于敌人下回合的点数；<b>6</b> 回复 20% 最大生命；<b>7</b> 敌人自动结束本回合且下回合无法行动；<b>8</b> 【时之弹】获取数量翻倍；<b>9</b> 回复 30% 最大生命；<b>10</b> 获得等同于本回合的点数；<b>11</b> 本回合不再受到伤害、下回合点数翻倍；<b>12</b> 回复 50% 最大生命。',
-        short: '时之弹满 12 自动终结技 · 致命伤害消耗全部层数免死并触发效果'
+        descHtml: '【时之弹】最多 <span class="num">12</span> 层。达到 <span class="num">12</span> 层后再获得标记时不再叠加，并自动发动【终结技】（伤害减半，无需冷却）。拥有至少 <span class="num">1</span> 层【时之弹】时，受到致命伤害会消耗全部层数并免疫该次伤害，按消耗层数获得对应效果：<br><b>1</b> 下回合必定先手；<b>2</b> 敌人下回合点数变为 1；<b>3</b> 立刻获得等同于下回合的点数；<b>4</b> 回复 8 点生命；<b>5</b> 立刻获得等同于敌人下回合的点数；<b>6</b> 回复 20% 最大生命；<b>7</b> 敌人自动结束本回合且下回合无法行动；<b>8</b> 【时之弹】获取数量翻倍；<b>9</b> 回复 30% 最大生命；<b>10</b> 获得等同于本回合的点数；<b>11</b> 本回合不再受到伤害、下回合点数翻倍；<b>12</b> 回复 50% 最大生命。免疫致命伤害的免死机制<b>整场战斗仅触发一次</b>。',
+        short: '时之弹满 12 自动终结技 · 致命伤害消耗全部层数免死（整场一次）并触发效果'
       },
       marks: [
         {
@@ -687,7 +687,7 @@
           target: 'self',
           max: 12,
           color: '#b43b4d',
-          descHtml: '刻刻帝装填的时间子弹，最多 <span class="num">12</span> 层。达到 12 层后再获得标记会触发自动终结技；受到致命伤害时消耗全部层数免死，并按层数触发对应效果。'
+          descHtml: '刻刻帝装填的时间子弹，最多 <span class="num">12</span> 层。达到 12 层后再获得标记会触发自动终结技；受到致命伤害时消耗全部层数免死（整场仅一次），并按层数触发对应效果。'
         }
       ],
       skills: [
@@ -696,11 +696,11 @@
           slot: 'normal',
           type: 'normal',
           name: '一之弹·刻刻帝',
-          cost: 2,
-          damage: 4,
+          cost: 3,
+          damage: 7,
           applyMarks: [{ id: 'clockbullet', count: 1 }],
-          brief: '4 伤害 · 时之弹 +1',
-          descHtml: '刻刻帝的一之弹加速时间。消耗 <span class="num">2</span> 点，造成 <span class="num">4</span> 点伤害，自身获得 <span class="num">1</span> 层【时之弹】。'
+          brief: '7 伤害 · 时之弹 +1',
+          descHtml: '刻刻帝的一之弹加速时间。消耗 <span class="num">3</span> 点，造成 <span class="num">7</span> 点伤害，自身获得 <span class="num">1</span> 层【时之弹】。'
         },
         {
           id: 'kurumi_seventh_bullet',
@@ -722,9 +722,9 @@
           cd: 2,
           requires: [{ id: 'clockbullet', count: 12 }],
           spendMarks: [{ id: 'clockbullet', count: 12 }],
-          damage: 25,
-          brief: '不耗点 · 12 时之弹 · 25 伤害',
-          descHtml: '十二之弹贯穿时间。不消耗行动点，消耗 <span class="num">12</span> 层【时之弹】，造成 <span class="num">25</span> 点伤害。使用后冷却 <span class="num">2</span> 回合。'
+          damage: 30,
+          brief: '不耗点 · 12 时之弹 · 30 伤害',
+          descHtml: '十二之弹贯穿时间。不消耗行动点，消耗 <span class="num">12</span> 层【时之弹】，造成 <span class="num">30</span> 点伤害。使用后冷却 <span class="num">2</span> 回合。'
         }
       ]
     }
