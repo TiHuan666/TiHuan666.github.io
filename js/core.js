@@ -213,6 +213,12 @@
       cooldowns: { player: {}, enemy: {} },
       skipTurns: { player: 0, enemy: 0 },
       permSkillDmg: { player: 0, enemy: 0 },
+      bulletGainMult: { player: 1, enemy: 1 },
+      nextRoundMods: {
+        firstSide: null,
+        pointsSet: { player: null, enemy: null },
+        pointsMult: { player: 1, enemy: 1 }
+      },
       chaos: { player: 0, enemy: 0 },
       effects: { player: [], enemy: [] },
       shields: { player: 0, enemy: 0 },
@@ -518,22 +524,90 @@
   /* 伤害 / 免死被动                                                     */
   /* ------------------------------------------------------------------ */
 
+  function applyKurumiThresholdEffect(state, fighter, opponent, layers) {
+    const side = fighter.side;
+    const oppSide = opponent.side;
+    const roundNo = state.round ? state.round.number : 1;
+    let text = '';
+    const heal = function (amount, label) {
+      const healed = applyHealing(state, fighter, amount, null);
+      text = '回复 ' + healed + ' 点生命（' + label + '）';
+    };
+    switch (layers) {
+      case 1:
+        state.nextRoundMods.firstSide = side;
+        text = '下回合必定先手';
+        break;
+      case 2:
+        state.nextRoundMods.pointsSet[oppSide] = 1;
+        text = '敌人下回合点数变为 1';
+        break;
+      case 3: {
+        const pts = forecastCellPoints(state, side, state.roundIndex + 1);
+        addPoints(state, side, pts);
+        text = '立刻获得等同于下回合的点数（+' + pts + '）';
+        break;
+      }
+      case 4:
+        heal(8, '固定 8 点');
+        break;
+      case 5: {
+        const pts = forecastCellPoints(state, oppSide, state.roundIndex + 1);
+        addPoints(state, side, pts);
+        text = '立刻获得等同于敌人下回合的点数（+' + pts + '）';
+        break;
+      }
+      case 6:
+        heal(ceilInt(fighter.maxHp * 0.20), '20% 最大生命');
+        break;
+      case 7:
+        state.skipTurns[oppSide] = (state.skipTurns[oppSide] || 0) + 1;
+        if (state.phase === oppSide) state.pendingForcedEnd = true;
+        text = '敌人自动结束本回合，且下回合无法行动';
+        break;
+      case 8:
+        state.bulletGainMult[side] = (state.bulletGainMult[side] || 1) * 2;
+        text = '【时之弹】获取数量翻倍（当前 ×' + state.bulletGainMult[side] + '）';
+        break;
+      case 9:
+        heal(ceilInt(fighter.maxHp * 0.30), '30% 最大生命');
+        break;
+      case 10: {
+        const pts = side === 'player'
+          ? (state.round ? state.round.playerCellPoints || 0 : 0)
+          : (state.round ? state.round.enemyCellPoints || 0 : 0);
+        addPoints(state, side, pts);
+        text = '获得等同于本回合的点数（+' + pts + '）';
+        break;
+      }
+      case 11:
+        fighter.immuneRound = roundNo;
+        state.nextRoundMods.pointsMult[side] = (state.nextRoundMods.pointsMult[side] || 1) * 2;
+        text = '本回合不再受到伤害，下回合点数翻倍';
+        break;
+      case 12:
+        heal(ceilInt(fighter.maxHp * 0.50), '50% 最大生命');
+        break;
+      default:
+        text = '无额外效果';
+        break;
+    }
+    pushLog(state, '【时之弹】' + layers + ' 层效果：' + text + '。', 'buff');
+  }
+
   function tryTimeBullet(state, fighter) {
     const passive = fighter.char.passive;
     if (!passive || passive.type !== 'timeBullet') return false;
-    if (passive.once !== false && fighter.flags.timeBulletUsed) return false;
-    const need = typeof passive.threshold === 'number' ? passive.threshold : 10;
-    const consume = typeof passive.consume === 'number' ? passive.consume : need;
-    if (getMark(fighter, 'clockbullet') < need) return false;
-    fighter.flags.timeBulletUsed = true;
-    setMark(fighter, 'clockbullet', getMark(fighter, 'clockbullet') - consume);
-    const healPct = typeof passive.healPct === 'number' ? passive.healPct : 0.25;
-    const healed = applyHealing(state, fighter, ceilInt(fighter.maxHp * healPct), '刻刻帝');
+    const layers = getMark(fighter, 'clockbullet');
+    if (layers < 1) return false;
+    const opponent = fighter.side === 'player' ? state.enemy : state.player;
+    setMark(fighter, 'clockbullet', 0);
     pushLog(
       state,
-      sideLabel(fighter.side) + '的【刻刻帝】吞下了致命一击：消耗 ' + consume + ' 层【时之弹】，回复 ' + healed + ' 点生命（整场仅一次）。',
+      sideLabel(fighter.side) + '的【刻刻帝】吞下了致命一击：消耗全部 ' + layers + ' 层【时之弹】，免疫该次伤害。',
       'buff'
     );
+    applyKurumiThresholdEffect(state, fighter, opponent, layers);
     return true;
   }
 
@@ -685,6 +759,32 @@
     return Math.max(0, Math.round(points));
   }
 
+  /** 预测某一方在指定路线格（index）的点数（含签运/持续混沌修正）。 */
+  function forecastCellPoints(state, side, routeIndex) {
+    if (!state || routeIndex < 0 || routeIndex >= state.maxRounds) return 0;
+    const fighter = side === 'player' ? state.player : state.enemy;
+    const initial = fighter.route[routeIndex];
+    const tagMod = side === 'player' && state.tag ? (state.tag.cellMod || 0) : 0;
+    let points = initial + tagMod;
+    const roundNo = routeIndex + 1;
+    (state.effects[side] || []).forEach(function (effect) {
+      if (!effect.effect || effect.effect.type !== 'cellPoints') return;
+      if (effect.duration == null) return;
+      if (roundNo >= effect.startRound && roundNo < effect.startRound + effect.duration) {
+        points += effect.effect.value || 0;
+      }
+    });
+    return Math.max(0, Math.round(points));
+  }
+
+  function addPoints(state, side, amount) {
+    const add = Math.max(0, Math.round(amount || 0));
+    if (!add) return 0;
+    state.pools[side] = (state.pools[side] || 0) + add;
+    state.basePools[side] = state.pools[side];
+    return add;
+  }
+
   function startNextRound(state) {
     if (state.phase === 'finished') return null;
     const nextIndex = state.roundIndex + 1;
@@ -699,8 +799,20 @@
 
     const playerInitial = state.player.route[nextIndex];
     const enemyInitial = state.enemy.route[nextIndex];
-    const playerCellPoints = cellPointsFor(state, 'player', playerInitial);
-    const enemyCellPoints = cellPointsFor(state, 'enemy', enemyInitial);
+    let playerCellPoints = cellPointsFor(state, 'player', playerInitial);
+    let enemyCellPoints = cellPointsFor(state, 'enemy', enemyInitial);
+
+    // 上回合触发的“时之弹”效果：指定点数 / 翻倍
+    const mods = state.nextRoundMods || { firstSide: null, pointsSet: {}, pointsMult: {} };
+    if (mods.pointsSet.player != null) playerCellPoints = mods.pointsSet.player;
+    if (mods.pointsSet.enemy != null) enemyCellPoints = mods.pointsSet.enemy;
+    playerCellPoints = Math.max(0, Math.round(playerCellPoints * (mods.pointsMult.player || 1)));
+    enemyCellPoints = Math.max(0, Math.round(enemyCellPoints * (mods.pointsMult.enemy || 1)));
+    state.nextRoundMods = {
+      firstSide: null,
+      pointsSet: { player: null, enemy: null },
+      pointsMult: { player: 1, enemy: 1 }
+    };
 
     let first;
     let tie = false;
@@ -710,6 +822,10 @@
     else {
       tie = true;
       first = state.rng() < 0.5 ? 'player' : 'enemy';
+    }
+    if (mods.firstSide === 'player' || mods.firstSide === 'enemy') {
+      first = mods.firstSide;
+      tie = false;
     }
 
     state.round = {
@@ -1019,7 +1135,11 @@
       if (!def) return;
       const holder = markHolder(actor, target, def);
       if (def.target !== 'self' && holder.hp <= 0) return;
-      const increase = addMark(holder, def.id, apply.count || 1, def);
+      let gainCount = apply.count || 1;
+      if (def.id === 'clockbullet' && actor.char.passive && actor.char.passive.type === 'timeBullet') {
+        gainCount = Math.max(1, Math.round(gainCount * (state.bulletGainMult[actor.side] || 1)));
+      }
+      const increase = addMark(holder, def.id, gainCount, def);
       if (increase > 0) {
         added.push({
           id: def.id,
@@ -1038,6 +1158,24 @@
       pushLog(state, '印记凝结：' + text + '。', 'buff');
     }
     return added;
+  }
+
+  /** 【时之弹】满 12 层后再次获得标记：不叠加，自动发动终结技（无视冷却）。 */
+  function triggerClockworkOverflow(state, actor, target) {
+    setMark(actor, 'clockbullet', 0);
+    let multiplier = 1 + getEffectStat(state, actor.side, 'skillDmg');
+    if (actor.side === 'player' && state.tag && state.tag.dmgBonus) multiplier *= 1 + state.tag.dmgBonus;
+    if (target.side === 'player' && state.tag && state.tag.dmgTaken) multiplier *= 1 + state.tag.dmgTaken;
+    multiplier *= Math.max(0, 1 + getEffectStat(state, target.side, 'dmgTaken'));
+    const damage = ceilInt(25 * multiplier * 0.5); // 自动终结技伤害减半（向上取整）
+    const result = applyDamage(state, actor.side, target, damage);
+    pushLog(
+      state,
+      '【时之弹】已达 12 层：不再叠加，自动发动终结技「十二之弹·刻刻帝」（伤害减半），造成 ' +
+        (result.damage || 0) + ' 点伤害' + (result.absorbed ? '（护盾吸收 ' + result.absorbed + '）' : '') + '。',
+      'crit'
+    );
+    return { damage: result.damage, absorbed: result.absorbed };
   }
 
   function consumeTargetMarks(state, actor, target, skill) {
@@ -1127,10 +1265,11 @@
         baseDamage += dmg;
       }
     } else if (skill.damagePerSpentMark) {
-      baseDamage = chakraSpent * (skill.damagePerSpentMark.ratio || 0);
-      if (skill.damagePerSpentMark.id !== 'chakra') {
-        baseDamage = getMark(actor, skill.damagePerSpentMark.id) * (skill.damagePerSpentMark.ratio || 0);
-      }
+      const spentBase = skill.damage || 0;
+      const spentAmount = skill.damagePerSpentMark.id === 'chakra'
+        ? chakraSpent
+        : getMark(actor, skill.damagePerSpentMark.id);
+      baseDamage = spentBase + spentAmount * (skill.damagePerSpentMark.ratio || 0);
     } else {
       baseDamage = skill.damage || 0;
     }
@@ -1206,7 +1345,17 @@
       if (rawHeal > 0 && actor.hp > 0) healAmount = applyHealing(state, actor, rawHeal, null);
     }
 
+    const bulletsBefore = getMark(actor, 'clockbullet');
     const marksAdded = target.hp > 0 ? applySkillMarks(state, actor, target, skill) : [];
+    let autoUlt = null;
+    const grantsBullet = (skill.applyMarks || []).some(function (apply) { return apply.id === 'clockbullet'; });
+    if (
+      target.hp > 0 && grantsBullet &&
+      actor.char.passive && actor.char.passive.type === 'timeBullet' &&
+      bulletsBefore >= 12
+    ) {
+      autoUlt = triggerClockworkOverflow(state, actor, target);
+    }
 
     // 冷却
     if (skill.cd) {
@@ -1273,6 +1422,7 @@
       markDetails: consumed.details,
       marksAdded: marksAdded.reduce(function (sum, item) { return sum + item.count; }, 0),
       markAddedDetails: marksAdded,
+      autoUlt: autoUlt,
       targetMarks: Object.assign({}, target.marks),
       shieldBefore: shieldBefore,
       shieldAbsorbed: shieldAbsorbed,
@@ -1322,7 +1472,7 @@
       const owned = skill.damagePerSpentMark.id === 'chakra'
         ? getMark(actor, 'chakra')
         : getMark(actor, skill.damagePerSpentMark.id);
-      expected = owned * (skill.damagePerSpentMark.ratio || 0);
+      expected = (skill.damage || 0) + owned * (skill.damagePerSpentMark.ratio || 0);
     } else {
       expected = skill.damage || 0;
     }

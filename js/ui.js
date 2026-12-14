@@ -1308,9 +1308,7 @@
     if (!passive) return false;
     if (passive.type === 'substitution') return !fighter.flags.substitutionUsed;
     if (passive.type === 'timeBullet') {
-      if (passive.once !== false && fighter.flags.timeBulletUsed) return false;
-      const need = typeof passive.threshold === 'number' ? passive.threshold : 10;
-      return Core.getMark(fighter, 'clockbullet') >= need;
+      return Core.getMark(fighter, 'clockbullet') >= 1;
     }
     return true;
   }
@@ -1323,11 +1321,8 @@
     }
     if (passive.type === 'timeBullet') {
       const count = Core.getMark(fighter, 'clockbullet');
-      const need = typeof passive.threshold === 'number' ? passive.threshold : 10;
-      if (passive.once !== false && fighter.flags.timeBulletUsed) {
-        return passive.name + '：时之弹 ' + count + ' 层（本场免死已消耗）';
-      }
-      return passive.name + '：时之弹 ' + count + ' 层' + (count >= need ? '（免死就绪）' : '（免死需 ' + need + ' 层）');
+      return passive.name + '：时之弹 ' + count + ' / 12 层' +
+        (count >= 12 ? '（满层，下次获得将自动终结技）' : (count >= 1 ? '（致命伤害可触发免死效果）' : '（尚无层数）'));
     }
     return passive.name + '：' + stripHtml(passive.descHtml);
   }
@@ -1787,6 +1782,12 @@
     }
     if (event.marksConsumed > 0) {
       spawnCombatTag(arena, '印记引爆 ×' + event.marksConsumed, event.side === 'player' ? 'player' : 'enemy');
+    }
+    if (event.autoUlt) {
+      spawnCombatTag(arena, '时之弹满 · 自动终结技（半伤）', event.side === 'player' ? 'player' : 'enemy');
+      later(function () {
+        spawnDamageNumber(damageLayer, event.autoUlt.damage, event.side === 'player' ? 'enemy' : 'player', false, 0, '自动终结技');
+      }, 140);
     }
     if (event.shieldAbsorbed > 0) {
       spawnCombatTag(arena, '护盾 -' + event.shieldAbsorbed, event.side === 'player' ? 'enemy' : 'player');
