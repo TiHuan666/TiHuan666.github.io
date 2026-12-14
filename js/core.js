@@ -746,7 +746,8 @@
           pushLog(
             state,
             '回合结束：【' + def.name + '】×' + count + ' 对' + sideLabel(victim.side) +
-              '造成 ' + (res.damage || 0) + ' 点伤害' + (res.absorbed ? '（护盾吸收 ' + res.absorbed + '）' : '') + '。',
+              '造成 ' + (res.damage || 0) + ' 点伤害' + (res.absorbed ? '（护盾吸收 ' + res.absorbed + '）' : '') +
+              (res.protectedKind === 'immune' ? '（本回合免伤生效）' : '') + '。',
             'debuff'
           );
           if (victim.hp <= 0) {
@@ -1433,8 +1434,11 @@
     if (critCount > 0) pushLog(state, '暴击！「' + skill.name + '」额外爆发，造成 ' + actualDamage + ' 点伤害。', 'crit');
     if (flagApplied) pushLog(state, '【旗令】号令生效：本次技能伤害翻倍。', 'buff');
     if (healAmount > 0) pushLog(state, actorLabel + '回复 ' + healAmount + ' 点生命。', 'heal');
-    if (damageResult.protectedKind === 'timeBullet') pushLog(state, '【刻刻帝】免疫了这次致命伤害。', 'buff');
-    if (damageResult.protectedKind === 'substitution') pushLog(state, '【替身之术】免疫了这次致命伤害。', 'buff');
+    // 免死/替身已在 tryTimeBullet / trySubstitution 内记过日志，这里不再重复记，
+    // 避免一次免死出现两条“免疫”记录被误认为触发两次。
+    if (damageResult.protectedKind === 'immune') {
+      pushLog(state, '本回合的免伤效果仍在生效，免疫了此次伤害。', 'buff');
+    }
 
     const forcedEnd = state.pendingForcedEnd === true;
     if (forcedEnd) state.pendingForcedEnd = false;
@@ -1547,21 +1551,60 @@
       heal = Math.min(heal, Math.max(0, actor.maxHp - actor.hp));
     }
 
+    // 长线收益：回合末生效的印记按剩余回合数（最多看 3 回合）估值；
+    // 资源/印记按“还差多少到关键阈值”给予铺垫价值，避免 AI 只会看即时伤害。
+    const roundsLeft = Math.max(0, (state.maxRounds || 25) - (state.roundIndex || 0));
+    const horizon = Math.min(roundsLeft, 3);
     let setup = 0;
+    let followUp = 0;
     (skill.applyMarks || []).forEach(function (apply) {
       const def = getMarkDef(actor.char, apply.id);
       if (!def) return;
-      if (def.roundEnd) {
-        setup += ((def.roundEnd.damage || 0) + (def.roundEnd.heal || 0) * 0.5) * (apply.count || 1);
+      const holder = def.target === 'self' ? actor : target;
+      let gainCount = apply.count || 1;
+      if (def.id === 'clockbullet' && actor.char.passive && actor.char.passive.type === 'timeBullet') {
+        gainCount = ceilInt(gainCount * (state.bulletGainMult[side] || 1));
       }
-      if (def.onTakingDamage || def.gainAtPoints) setup += 1;
-      if (def.id === 'bloodprint') setup += 2;
+      const current = getMark(holder, def.id);
+      let gain = gainCount;
+      if (!def.unlimited && def.max != null) gain = Math.max(0, Math.min(gain, def.max - current));
+
+      if (def.id === 'clockbullet') {
+        // 时之弹：每层按 2 点估值；从 <12 第一次叠满额外 +4；已满 12 再用普通/强化会带出自动终结技
+        if (current >= 12) {
+          followUp += 15;
+        } else if (gain > 0) {
+          setup += gain * 0.3;
+          if (current + gain >= 12) setup += 1;
+        }
+        return;
+      }
+      if (def.roundEnd) {
+        const perRound = (def.roundEnd.damage || 0) + (def.roundEnd.heal || 0) * 0.5;
+        setup += perRound * gain * horizon;
+      }
+      if (def.onTakingDamage || def.gainAtPoints) setup += gain;
+      if (def.id === 'bloodprint') setup += 2 * gain;
+      if (def.id === 'wish') setup += 1.5 * gain;
+      if (def.id === 'banner') setup += 2 * gain;
+      if (def.id === 'ember') setup += 1.2 * gain;
+      if (def.id === 'chakra') setup += 1.5 * gain;
     });
+
+    // 鸣人：影分身会消耗 3 层查克拉，按查克拉的铺垫价值计入机会成本，避免低点数乱分身
+    if (skill.clones && skill.chakraCost) setup -= skill.chakraCost * 1.5;
+
+    // 挽昼：有旗令时使用终结技会进阶，下一动可接 0 费终结技·改
+    if (skill.switchAlt && getMark(actor, skill.switchAlt.id) >= (skill.switchAlt.consume || 1)) {
+      const alt = (actor.char.skills || []).find(function (s) { return s.slot === 'ultimate' && s.variant; });
+      if (alt && typeof alt.damage === 'number') followUp += alt.damage;
+    }
 
     return {
       expectedDamage: expected,
       heal: heal,
       setup: setup,
+      followUp: followUp,
       cost: pointsSpent
     };
   }
@@ -1576,9 +1619,11 @@
     let bestScore = -Infinity;
     skills.forEach(function (skill) {
       const est = estimateSkill(state, side, skill);
-      const usefulDamage = Math.min(est.expectedDamage, target.hp);
+      // followUp：本招之后可自动/免费接出的伤害（自动终结技、终结技·改）
+      const totalDamage = est.expectedDamage + (est.followUp || 0);
+      const usefulDamage = Math.min(totalDamage, target.hp);
       let score = usefulDamage + est.heal * 0.7 + est.setup;
-      if (est.expectedDamage >= target.hp) score += 1000;
+      if (totalDamage >= target.hp) score += 1000;
       score -= (est.cost || 0) * 0.02;
       if (score > bestScore) {
         bestScore = score;
