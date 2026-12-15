@@ -168,7 +168,12 @@
         substitutionUsed: false,
         timeBulletUsed: false,
         lockTriggeredRound: null,
-        altUlt: false
+        altUlt: false,
+        mindActive: false,
+        mindFromUlt: false,
+        mindAltUsed: false,
+        mindRoundsLeft: 0,
+        normalProgress: 0
       },
       immuneRound: null
     };
@@ -224,6 +229,7 @@
       effects: { player: [], enemy: [] },
       shields: { player: 0, enemy: 0 },
       pendingForcedEnd: false,
+      blockDecision: null,
       altUltPending: { player: false, enemy: false },
       winner: null,
       result: null,
@@ -645,11 +651,228 @@
     });
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 叶瞬光：剑势 / 青溟剑势 / 明心境                                     */
+  /* ------------------------------------------------------------------ */
+
+  const MIND_ENTRY_ID = 'yeshunguang_mind_entry';
+
+  function mindEntryPseudoSkill() {
+    return {
+      id: MIND_ENTRY_ID,
+      slot: 'mind',
+      type: 'mind',
+      name: '明心境',
+      cost: 0,
+      damage: 0,
+      brief: '长按普通技能 1.5 秒进入',
+      descHtml: '长按普通技能 1.5 秒：消耗 6 层【剑势】与 10% 当前生命，造成 6 点伤害，展开【以太帷幕·决裁】并进入【明心境】，获得 6 层【青溟剑势】；状态结束自动造成 10 点伤害。'
+    };
+  }
+
+  function isMindCharacter(fighter) {
+    return !!(fighter && fighter.char && fighter.char.passive && fighter.char.passive.type === 'mindState');
+  }
+
+  /** 剑势达到 6 层且不在明心境时，可长按普通技能进入明心境（仅自己回合）。 */
+  function canEnterMindState(state, side) {
+    if (!state || state.phase === 'finished' || state.phase !== side) return false;
+    const actor = side === 'player' ? state.player : state.enemy;
+    if (!isMindCharacter(actor) || actor.hp <= 0 || actor.flags.mindActive) return false;
+    return getMark(actor, 'sword') >= 6;
+  }
+
+  /** 长按 / 终结技进入明心境。source='ultimate' 时不消耗剑势、不在此扣血（由终结技扣 15%）。 */
+  function enterMindState(state, side, options) {
+    if (!state || state.phase === 'finished') return null;
+    const opts = options || {};
+    const source = opts.source === 'ultimate' ? 'ultimate' : 'longPress';
+    const actor = side === 'player' ? state.player : state.enemy;
+    if (!isMindCharacter(actor) || actor.hp <= 0 || actor.flags.mindActive) return null;
+    if (source === 'longPress' && !canEnterMindState(state, side)) return null;
+
+    const hpBefore = actor.hp;
+    let hpCost = 0;
+    let swordCost = 0;
+    if (source === 'longPress') {
+      swordCost = 6;
+      setMark(actor, 'sword', getMark(actor, 'sword') - swordCost);
+      hpCost = Math.max(0, Math.min(actor.hp - 1, ceilInt(actor.hp * 0.10)));
+      actor.hp -= hpCost;
+    }
+    actor.flags.mindActive = true;
+    actor.flags.mindFromUlt = source === 'ultimate';
+    actor.flags.mindAltUsed = false;
+    actor.flags.mindRoundsLeft = 6;
+    setMark(actor, 'qingming', 6);
+    pushLog(
+      state,
+      sideLabel(side) + (source === 'ultimate' ? '通过终结技展开【以太帷幕·决裁】，' : '长按普通技能，展开【以太帷幕·决裁】，') + '进入【明心境】：' +
+        (source === 'longPress' ? '消耗 6 层【剑势】' : '不消耗【剑势】') +
+        (hpCost > 0 ? '、' + hpCost + ' 点生命' : '') +
+        '，获得 6 层【青溟剑势】（持续 6 回合，从本回合算起）。',
+      'buff'
+    );
+    return {
+      type: 'mindEntry',
+      side: side,
+      source: source,
+      skill: mindEntryPseudoSkill(),
+      skillId: MIND_ENTRY_ID,
+      skillName: '明心境',
+      skillType: 'mind',
+      skillTypeLabel: '状态',
+      hpBefore: hpBefore,
+      hpAfter: actor.hp,
+      hpCost: hpCost,
+      swordCost: swordCost,
+      qingming: 6,
+      mindRoundsLeft: 6,
+      finished: false,
+      forceEndTurn: false
+    };
+  }
+
+  /** 明心境结束时（且通过终结技进入、未使用终结技·改）自动发动终结技·改：伤害固定降为 12。 */
+  function autoMindUlt(state, fighter, target) {
+    const layers = getMark(fighter, 'qingming');
+    setMark(fighter, 'qingming', 0);
+    fighter.flags.mindAltUsed = true;
+    const result = applyDamage(state, fighter.side, target, 12, { blockable: false, autoMind: true });
+    pushLog(
+      state,
+      '【明心境】结束时仍未使用【终结技·改】：自动发动「斩妄开天」（伤害降为 12 点），对' +
+        sideLabel(target.side) + '造成 ' + (result.damage || 0) + ' 点伤害' +
+        (result.absorbed ? '（护盾吸收 ' + result.absorbed + '）' : '') +
+        (result.protectedKind === 'immune' ? '（免伤生效）' : '') + '。',
+      'crit'
+    );
+    let finished = false;
+    if (target.hp <= 0 && state.phase !== 'finished') {
+      finishBattle(state, fighter.side, 'ko');
+      finished = true;
+    }
+    return {
+      kind: 'ult',
+      damage: result.damage || 0,
+      absorbed: result.absorbed || 0,
+      protectedKind: result.protectedKind || null,
+      layers: layers,
+      finished: finished
+    };
+  }
+
+  /** 长按进入的明心境结束时：自动对敌方造成固定 10 点伤害。 */
+  function autoMindBurst(state, fighter, target, amount) {
+    const result = applyDamage(state, fighter.side, target, amount, { blockable: false, autoMind: true, autoBurst: true });
+    pushLog(
+      state,
+      '【明心境】结束时：自动对' + sideLabel(target.side) + '造成 ' + (result.damage || 0) + ' 点伤害（固定 ' + amount + ' 点' +
+        (result.absorbed ? '，护盾吸收 ' + result.absorbed : '') +
+        (result.protectedKind === 'immune' ? '，免伤生效' : '') + '）。',
+      'crit'
+    );
+    let finished = false;
+    if (target.hp <= 0 && state.phase !== 'finished') {
+      finishBattle(state, fighter.side, 'ko');
+      finished = true;
+    }
+    return {
+      kind: 'burst',
+      damage: result.damage || 0,
+      absorbed: result.absorbed || 0,
+      protectedKind: result.protectedKind || null,
+      layers: 0,
+      finished: finished
+    };
+  }
+
+  /** 结束明心境；reason 用于日志。opts.auto===false 时不触发自动效果（如主动使用终结技·改）。 */
+  function endMindState(state, fighter, reason, options) {
+    if (!fighter || !fighter.flags || !fighter.flags.mindActive) return null;
+    const opts = options || {};
+    const fromUlt = !!fighter.flags.mindFromUlt;
+    const altUsed = !!fighter.flags.mindAltUsed;
+    const remaining = getMark(fighter, 'qingming');
+    fighter.flags.mindActive = false;
+    fighter.flags.mindRoundsLeft = 0;
+    fighter.flags.mindFromUlt = false;
+    setMark(fighter, 'qingming', 0);
+    const reasonText = reason === 'altUlt'
+      ? '（使用终结技·改）'
+      : reason === 'block'
+        ? '（格挡耗尽青溟剑势）'
+        : reason === 'exhausted'
+          ? '（青溟剑势耗尽）'
+          : reason === 'duration'
+            ? '（持续 6 回合结束）'
+            : '';
+    pushLog(state, sideLabel(fighter.side) + '退出了【明心境】' + reasonText + '，关闭【以太帷幕·决裁】。', 'buff');
+    let auto = null;
+    if (state.phase !== 'finished' && fighter.hp > 0 && opts.auto !== false) {
+      const target = fighter.side === 'player' ? state.enemy : state.player;
+      if (target && target.hp > 0) {
+        if (fromUlt && !altUsed) {
+          auto = autoMindUlt(state, fighter, target);
+        } else if (!fromUlt) {
+          // 长按进入的明心境没有终结技·改，结束时自动造成 10 点伤害。
+          auto = autoMindBurst(state, fighter, target, 10);
+        }
+      }
+    }
+    return { fromUlt: fromUlt, altUsed: altUsed, remaining: remaining, auto: auto };
+  }
+
+  /** 回合结束：明心境持续回合递减；归零则结束并按规则自动终结技。 */
+  function tickMindRoundEnd(state) {
+    const sides = ['player', 'enemy'];
+    for (let i = 0; i < sides.length; i += 1) {
+      if (state.phase === 'finished') return true;
+      const fighter = sides[i] === 'player' ? state.player : state.enemy;
+      if (!fighter || !fighter.flags.mindActive || fighter.hp <= 0) continue;
+      fighter.flags.mindRoundsLeft = Math.max(0, (fighter.flags.mindRoundsLeft || 0) - 1);
+      if (fighter.flags.mindRoundsLeft <= 0) {
+        endMindState(state, fighter, 'duration', { auto: true });
+      }
+    }
+    return state.phase === 'finished';
+  }
+
+  /** 攻击类技能（用于判断是否弹出格挡确认）。 */
+  function skillDealsDamage(skill) {
+    if (!skill || skill.noDamage) return false;
+    if (skill.clones) return true;
+    if (typeof skill.damage === 'number' && skill.damage > 0) return true;
+    if (skill.damagePerSpentMark) return true;
+    if (skill.consumeTargetMarks && skill.consumeTargetMarks.length) return true;
+    return false;
+  }
+
+  /** 玩家处于明心境且还有青溟剑势时，敌人即将造成伤害 → UI 弹出格挡确认。 */
+  function getBlockPrompt(state, attackerSide, skill) {
+    if (!state || state.phase === 'finished') return null;
+    if (!skillDealsDamage(skill)) return null;
+    const targetSide = attackerSide === 'player' ? 'enemy' : 'player';
+    const target = targetSide === 'player' ? state.player : state.enemy;
+    if (!target || target.hp <= 0) return null;
+    if (!isMindCharacter(target) || !target.flags.mindActive) return null;
+    const layers = getMark(target, 'qingming');
+    if (layers < 1) return null;
+    return {
+      side: targetSide,
+      layers: layers,
+      skillId: skill.id,
+      skillName: skill.name,
+      skillType: skill.type
+    };
+  }
+
   /**
    * 结算一次伤害。返回 { damage, absorbed, blocked, protectedKind, killed }。
    * 护盾优先吸收，再判定免死被动，最后扣血并触发受击类印记。
+   * options.blockable=true 时，若目标处于明心境且有青溟剑势，可触发格挡与反击。
    */
-  function applyDamage(state, attackerSide, target, rawAmount) {
+  function applyDamage(state, attackerSide, target, rawAmount, options) {
     const out = {
       damage: 0,
       absorbed: 0,
@@ -658,6 +881,7 @@
       killed: false,
       targetHpBefore: target.hp
     };
+    const opts = options || {};
     const amountIn = Math.max(0, Math.round(rawAmount || 0));
     if (amountIn <= 0 || state.phase === 'finished') return out;
 
@@ -668,39 +892,93 @@
     }
 
     let amount = amountIn;
-    const shield = state.shields[target.side] || 0;
-    if (shield > 0) {
-      const absorbed = Math.min(shield, amount);
-      state.shields[target.side] = shield - absorbed;
-      amount -= absorbed;
-      out.absorbed = absorbed;
-    }
-    if (amount <= 0) return out;
-
-    if (amount >= target.hp) {
-      if (tryTimeBullet(state, target)) {
-        out.blocked = true;
-        out.protectedKind = 'timeBullet';
-        return out;
+    let mindBlockUsed = false;
+    const canMindBlock = !!opts.blockable && isMindCharacter(target) &&
+      target.flags.mindActive && getMark(target, 'qingming') >= 1;
+    if (canMindBlock) {
+      let useBlock = true;
+      // 玩家防守时由 UI 的格挡确认写入 blockDecision；AI（或自动对局）默认格挡。
+      if (target.side === 'player' && state.blockDecision != null) {
+        useBlock = state.blockDecision === 'block';
       }
-      if (trySubstitution(state, target)) {
-        target.immuneRound = state.round ? state.round.number : null;
-        out.blocked = true;
-        out.protectedKind = 'substitution';
-        return out;
+      if (useBlock) {
+        mindBlockUsed = true;
+        setMark(target, 'qingming', getMark(target, 'qingming') - 1);
+        let afterBlock = 0;
+        if (amountIn <= 12) afterBlock = 0;
+        else afterBlock = ceilInt(amountIn * 0.5);
+        out.mindBlocked = true;
+        out.blockedAmount = amountIn - afterBlock;
+        out.mindBlockType = amountIn <= 12 ? 'immune' : 'half';
+        amount = afterBlock;
+        pushLog(
+          state,
+          sideLabel(target.side) + '消耗 1 层【青溟剑势】格挡：' +
+            (amountIn <= 12 ? '完全免疫此次伤害' : '减免 50% 伤害') +
+            '（原伤害 ' + amountIn + ' → ' + afterBlock + '）。',
+          'buff'
+        );
+      } else {
+        out.mindBlockDeclined = true;
       }
     }
 
-    target.hp = Math.max(0, target.hp - amount);
-    out.damage = amount;
-    if (attackerSide === 'player') state.stats.playerDamage += amount;
-    else state.stats.enemyDamage += amount;
-    applyOnTakingDamage(state, target);
-    if (target.hp <= 0) {
-      out.killed = true;
-    } else {
-      // 受到伤害时增加 1 点混沌值（每个伤害事件 +1）
-      gainChaos(state, target.side, 1);
+    if (amount > 0) {
+      const shield = state.shields[target.side] || 0;
+      if (shield > 0) {
+        const absorbed = Math.min(shield, amount);
+        state.shields[target.side] = shield - absorbed;
+        amount -= absorbed;
+        out.absorbed = absorbed;
+      }
+    }
+    if (amount > 0) {
+      if (amount >= target.hp) {
+        if (tryTimeBullet(state, target)) {
+          out.blocked = true;
+          out.protectedKind = 'timeBullet';
+          return out;
+        }
+        if (trySubstitution(state, target)) {
+          target.immuneRound = state.round ? state.round.number : null;
+          out.blocked = true;
+          out.protectedKind = 'substitution';
+          return out;
+        }
+      }
+      target.hp = Math.max(0, target.hp - amount);
+      out.damage = amount;
+      if (attackerSide === 'player') state.stats.playerDamage += amount;
+      else state.stats.enemyDamage += amount;
+      applyOnTakingDamage(state, target);
+      if (target.hp <= 0) {
+        out.killed = true;
+      } else {
+        // 受到伤害时增加 1 点混沌值（每个伤害事件 +1）
+        gainChaos(state, target.side, 1);
+      }
+    }
+
+    if (mindBlockUsed && target.hp > 0 && state.phase !== 'finished') {
+      const attacker = attackerSide === 'player' ? state.player : state.enemy;
+      if (attacker && attacker.hp > 0) {
+        // 反击固定 3 点伤害；不触发格挡/反击链。
+        const counter = applyDamage(state, target.side, attacker, 3, { blockable: false, counter: true });
+        out.counterDamage = counter.damage || 0;
+        out.counterAbsorbed = counter.absorbed || 0;
+        out.counterBlocked = counter.protectedKind || null;
+        out.counterKilled = counter.killed || attacker.hp <= 0;
+        pushLog(
+          state,
+          sideLabel(target.side) + '格挡后反击，对' + sideLabel(attacker.side) + '造成 ' + (counter.damage || 0) + ' 点伤害' +
+            (counter.absorbed ? '（护盾吸收 ' + counter.absorbed + '）' : '') +
+            (counter.protectedKind === 'immune' ? '（免伤生效）' : '') + '。',
+          'buff'
+        );
+      }
+      if (target.flags.mindActive && getMark(target, 'qingming') <= 0) {
+        out.mindEnd = endMindState(state, target, 'block', { auto: true });
+      }
     }
     return out;
   }
@@ -916,6 +1194,9 @@
     pushLog(state, '—— 回合结束 ——', 'system');
     applyRoundEndMarks(state);
     if (state.phase === 'finished') return { type: 'finished', result: state.result };
+    // 明心境持续回合：从进入当回合算起，最多 6 回合；归零时结束并可能自动终结技。
+    tickMindRoundEnd(state);
+    if (state.phase === 'finished') return { type: 'finished', result: state.result };
     if (state.roundIndex + 1 >= state.maxRounds) {
       finishBattle(state, 'draw', 'rounds');
       return { type: 'finished', result: state.result };
@@ -998,6 +1279,17 @@
         if (alt) list[2] = alt;
       }
     }
+    if (char.id === 'yeshunguang' && actor.flags.mindActive) {
+      // 明心境：普通/强化变为·改；通过终结技进入时，终结技变为终结技·改。
+      const normalAlt = (char.skills || []).find(function (skill) { return skill.id === 'yeshunguang_normal_alt'; });
+      const enhancedAlt = (char.skills || []).find(function (skill) { return skill.id === 'yeshunguang_enhanced_alt'; });
+      if (normalAlt) list[0] = normalAlt;
+      if (enhancedAlt) list[1] = enhancedAlt;
+      if (actor.flags.mindFromUlt) {
+        const ultAlt = (char.skills || []).find(function (skill) { return skill.id === 'yeshunguang_ultimate_alt'; });
+        if (ultAlt) list[2] = ultAlt;
+      }
+    }
     return list;
   }
 
@@ -1005,6 +1297,11 @@
     return getActiveSkills(state, side);
   }
 
+  /**
+   * 技能使用次数：按 skill.id 独立记录。
+   * 原技能与「·改」变体（不同 id）互不影响：费用递增、每回合一次、使用次数各算各的；
+   * 本回合用过原技能，变体仍可在本回合使用（反之亦然，若当前槽位可用）。
+   */
   function getSkillUseCount(state, side, skill) {
     if (!state || !state.uses || !state.uses[side] || !skill) return 0;
     return state.uses[side][skill.id] || 0;
@@ -1016,7 +1313,8 @@
     // “消耗全部点数”的技能不受重复使用递增影响（本来就是全部点数）。
     if (skill.cost === 'all') return points;
     const baseCost = skill.cost || 0;
-    const escalation = getSkillUseCount(state, side, skill);
+    // noEscalation：0 费技能（如叶瞬光·改技能）重复使用不涨价、始终不消耗点数。
+    const escalation = skill.noEscalation ? 0 : getSkillUseCount(state, side, skill);
     let cost = baseCost + escalation;
     getActiveEffects(state, side).forEach(function (effect) {
       if (effect.effect && effect.effect.type === 'skillCost') cost += effect.effect.value || 0;
@@ -1097,14 +1395,32 @@
       result.text = '不是你的回合';
       return result;
     }
+    const actor = side === 'player' ? state.player : state.enemy;
 
     const roundNo = state.round ? state.round.number : 0;
     const readyAt = (state.cooldowns[side] || {})[skill.id] || 0;
     if (roundNo < readyAt) {
       result.reason = 'cooldown';
-      result.cdLeft = readyAt - roundNo;
+      // 冷却回合不计入施放当前回合：施放回合显示 cd，下回合起逐回合递减；
+      // readyAt 仍为 施放回合 + cd + 1（R+1..R+cd 冷却，R+cd+1 可用）。
+      result.cdLeft = Math.min(readyAt - roundNo, skill.cd || (readyAt - roundNo));
       result.cooling = true;
       result.text = '冷却 ' + result.cdLeft + ' 回合';
+      return result;
+    }
+
+    if (skill.oncePerTurn && getSkillUseCount(state, side, skill) >= 1) {
+      result.reason = 'used';
+      result.text = '本回合已使用';
+      return result;
+    }
+
+    if (
+      actor.char && actor.char.id === 'yeshunguang' &&
+      actor.flags.mindActive && skill.type === 'ultimate' && !skill.variant
+    ) {
+      result.reason = 'mind';
+      result.text = '明心境中无法使用终结技';
       return result;
     }
 
@@ -1234,6 +1550,37 @@
 
   function performAction(state, side, skillId) {
     if (!state || state.phase === 'finished' || state.phase !== side) return null;
+    // 明心境入口：长按普通技能（玩家）或 AI 虚拟动作，不消耗点数/行动次数。
+    // 长按进入：消耗 6 剑势 + 10% 当前生命，造成 6 点伤害，进入明心境并获得 6 青溟。
+    if (skillId === MIND_ENTRY_ID) {
+      const pair = currentActorTarget(state, side);
+      const target = pair.target;
+      const entry = enterMindState(state, side, { source: 'longPress' });
+      if (!entry) return null;
+      const entryTargetHp = target.hp;
+      const entryDamage = applyDamage(state, side, target, 6, { blockable: false, mindEntry: true });
+      entry.damage = 6;
+      entry.actualDamage = entryDamage.damage || 0;
+      entry.absorbed = entryDamage.absorbed || 0;
+      entry.protectedKind = entryDamage.protectedKind || null;
+      entry.targetId = target.id;
+      entry.targetHpBefore = entryTargetHp;
+      entry.targetHpAfter = target.hp;
+      entry.hits = [{ damage: entry.actualDamage, crit: false }];
+      pushLog(
+        state,
+        sideLabel(side) + '的【明心境】剑意对' + sideLabel(target.side) + '造成 ' + entry.actualDamage + ' 点伤害' +
+          (entry.absorbed ? '（护盾吸收 ' + entry.absorbed + '）' : '') +
+          (entry.protectedKind === 'immune' ? '（免伤生效）' : '') + '。',
+        'crit'
+      );
+      if (target.hp <= 0) {
+        finishBattle(state, side, 'ko');
+        entry.finished = true;
+        entry.result = state.result;
+      }
+      return entry;
+    }
     const pair = currentActorTarget(state, side);
     const actor = pair.actor;
     const target = pair.target;
@@ -1271,22 +1618,34 @@
       pushLog(state, sideLabel(side) + '的终结技恢复为【终结技】。', 'system');
     }
 
-    // 资源消耗
+    // 资源消耗（记录各印记实际消耗量，供伤害计算）
+    const spentMarks = {};
     let chakraSpent = 0;
     if (skill.chakraCost) {
+      const use = Math.min(getMark(actor, 'chakra'), skill.chakraCost);
       setMark(actor, 'chakra', getMark(actor, 'chakra') - skill.chakraCost);
+      spentMarks.chakra = (spentMarks.chakra || 0) + use;
     }
     (skill.spendMarks || []).forEach(function (spend) {
       const owned = getMark(actor, spend.id);
       const use = Math.min(owned, spend.count || 0);
       setMark(actor, spend.id, owned - use);
+      spentMarks[spend.id] = (spentMarks[spend.id] || 0) + use;
       if (spend.id === 'chakra') chakraSpent = use;
     });
     (skill.spendAllMarks || []).forEach(function (markId) {
       const owned = getMark(actor, markId);
       if (markId === 'chakra') chakraSpent = owned;
+      spentMarks[markId] = (spentMarks[markId] || 0) + owned;
       setMark(actor, markId, 0);
     });
+
+    // 叶瞬光：终结技消耗当前生命百分比（向上取整，至少保留 1 点）。
+    let hpCost = 0;
+    if (skill.selfHpCostPct) {
+      hpCost = Math.max(0, Math.min(actor.hp - 1, ceilInt(actor.hp * skill.selfHpCostPct)));
+      actor.hp -= hpCost;
+    }
     (skill.consumeSelfMarks || []).forEach(function (markId) {
       setMark(actor, markId, 0);
     });
@@ -1308,9 +1667,8 @@
       }
     } else if (skill.damagePerSpentMark) {
       const spentBase = skill.damage || 0;
-      const spentAmount = skill.damagePerSpentMark.id === 'chakra'
-        ? chakraSpent
-        : getMark(actor, skill.damagePerSpentMark.id);
+      const spentId = skill.damagePerSpentMark.id;
+      const spentAmount = spentMarks[spentId] != null ? spentMarks[spentId] : getMark(actor, spentId);
       baseDamage = spentBase + spentAmount * (skill.damagePerSpentMark.ratio || 0);
     } else {
       baseDamage = skill.damage || 0;
@@ -1367,7 +1725,9 @@
     }
 
     const totalDamage = noDamage ? 0 : ceilInt(totalBase * multiplier);
-    const damageResult = noDamage ? { damage: 0, absorbed: 0, protectedKind: null } : applyDamage(state, side, target, totalDamage);
+    const damageResult = noDamage
+      ? { damage: 0, absorbed: 0, protectedKind: null }
+      : applyDamage(state, side, target, totalDamage, { blockable: true });
     const actualDamage = damageResult.damage;
     const shieldAbsorbed = damageResult.absorbed;
 
@@ -1412,23 +1772,18 @@
     // 行动点换混沌
     gainChaos(state, side, paid.fromBase || 0);
 
-    let finished = false;
-    if (target.hp <= 0) {
-      finishBattle(state, side, 'ko');
-      finished = true;
-    }
-
     const typeLabel = DATA.SKILL_TYPE_LABEL[skill.type] || skill.type;
     const actorLabel = sideLabel(side);
+    const useIndexText = skill.noEscalation
+      ? (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用）' : '')
+      : (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '');
     let logText;
     if (noDamage) {
-      logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' +
-        (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '') +
+      logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' + useIndexText +
         (skill.cost === 'all' ? '（消耗全部 ' + cost + ' 点）' : '（消耗 ' + cost + ' 点）') +
         '，不造成伤害。';
     } else {
-      logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' +
-        (useIndex > 1 ? '（本回合第 ' + useIndex + ' 次使用，费用 +' + (useIndex - 1) + '）' : '') +
+      logText = actorLabel + '使用' + typeLabel + '「' + skill.name + '」' + useIndexText +
         (skill.cost === 'all' ? '（消耗全部 ' + cost + ' 点）' : '（消耗 ' + cost + ' 点）') +
         '，造成 ' + actualDamage + ' 点伤害。';
     }
@@ -1442,7 +1797,56 @@
     if (damageResult.protectedKind === 'immune') {
       pushLog(state, '本回合的免伤效果仍在生效，免疫了此次伤害。', 'buff');
     }
+    if (hpCost > 0) {
+      pushLog(state, actorLabel + '消耗 ' + hpCost + ' 点当前生命发动「' + skill.name + '」。', 'system');
+    }
 
+    // 叶瞬光：明心境进入/结束与青溟剑势联动
+    let mindEntry = null;
+    const mindEnds = [];
+    if (damageResult.mindEnd) {
+      mindEnds.push(Object.assign({ side: target.side }, damageResult.mindEnd));
+    }
+    if (isMindCharacter(actor)) {
+      if (skill.enterMind && target.hp > 0 && actor.hp > 0 && state.phase !== 'finished') {
+        mindEntry = enterMindState(state, side, { source: 'ultimate' });
+      }
+      if (actor.flags.mindActive) {
+        if (skill.endMind) {
+          actor.flags.mindAltUsed = true;
+          const endInfo = endMindState(state, actor, 'altUlt', { auto: false });
+          if (endInfo) mindEnds.push(Object.assign({ side: side }, endInfo));
+        } else if (getMark(actor, 'qingming') <= 0) {
+          const endInfo = endMindState(state, actor, 'exhausted', { auto: true });
+          if (endInfo) mindEnds.push(Object.assign({ side: side }, endInfo));
+        }
+      }
+    }
+
+    // 叶瞬光：每使用 3 次普通技能，剑势 +1（明心境期间不增加；普通技能·改不计）
+    let swordGain = 0;
+    if (isMindCharacter(actor) && skill.slot === 'normal' && !skill.variant && !actor.flags.mindActive) {
+      actor.flags.normalProgress = (actor.flags.normalProgress || 0) + 1;
+      if (actor.flags.normalProgress >= 3) {
+        actor.flags.normalProgress = 0;
+        swordGain = addMark(actor, 'sword', 1);
+        if (swordGain > 0) {
+          pushLog(state, actorLabel + '的【剑势】达到 ' + getMark(actor, 'sword') + ' 层（每 3 次普通技能 +1）。', 'buff');
+        }
+      }
+    }
+
+    // 结算胜负：明心境自动终结技/反击可能已在结算中结束战斗；否则按双方生命判定。
+    let finished = state.phase === 'finished';
+    if (!finished && target.hp <= 0) {
+      finishBattle(state, side, 'ko');
+      finished = true;
+    } else if (!finished && actor.hp <= 0) {
+      finishBattle(state, target.side, 'ko');
+      finished = true;
+    }
+
+    state.blockDecision = null;
     const forcedEnd = state.pendingForcedEnd === true;
     if (forcedEnd) state.pendingForcedEnd = false;
 
@@ -1469,6 +1873,19 @@
       marksAdded: marksAdded.reduce(function (sum, item) { return sum + item.count; }, 0),
       markAddedDetails: marksAdded,
       autoUlt: autoUlt,
+      hpCost: hpCost,
+      mindEntry: mindEntry,
+      mindEnds: mindEnds,
+      mindBlocked: !!damageResult.mindBlocked,
+      blockedAmount: damageResult.blockedAmount || 0,
+      mindBlockType: damageResult.mindBlockType || null,
+      mindBlockDeclined: !!damageResult.mindBlockDeclined,
+      counterDamage: damageResult.counterDamage || 0,
+      counterAbsorbed: damageResult.counterAbsorbed || 0,
+      counterBlocked: damageResult.counterBlocked || null,
+      counterKilled: !!damageResult.counterKilled,
+      swordGain: swordGain,
+      normalProgress: actor.flags.normalProgress || 0,
       targetMarks: Object.assign({}, target.marks),
       shieldBefore: shieldBefore,
       shieldAbsorbed: shieldAbsorbed,
@@ -1592,6 +2009,8 @@
       if (def.id === 'banner') setup += 2 * gain;
       if (def.id === 'ember') setup += 1.2 * gain;
       if (def.id === 'chakra') setup += 1.5 * gain;
+      if (def.id === 'sword') setup += 1.2 * gain;
+      if (def.id === 'qingming') setup += 2 * gain;
     });
 
     // 鸣人：影分身会消耗 3 层查克拉，按查克拉的铺垫价值计入机会成本，避免低点数乱分身
@@ -1741,6 +2160,54 @@
     return [];
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 叶瞬光专用 AI：剑势积层 → 长按/终结技进入明心境 → 青溟循环/格挡     */
+  /* ------------------------------------------------------------------ */
+
+  function planYeshunguangTurn(state, side) {
+    if (!state || state.phase !== side) return [];
+    const pair = currentActorTarget(state, side);
+    const actor = pair.actor;
+    const target = pair.target;
+    if (!isMindCharacter(actor) || actor.hp <= 0 || target.hp <= 0) return [];
+    const skills = getAvailableSkills(state, side);
+    const byId = {};
+    skills.forEach(function (skill) { byId[skill.id] = skill; });
+    const effectiveHp = target.hp + (state.shields[target.side] || 0);
+    const normal = byId.yeshunguang_normal || null;
+    const normalAlt = byId.yeshunguang_normal_alt || null;
+    const enhanced = byId.yeshunguang_enhanced || null;
+    const enhancedAlt = byId.yeshunguang_enhanced_alt || null;
+    const ultimate = byId.yeshunguang_ultimate || null;
+    const ultimateAlt = byId.yeshunguang_ultimate_alt || null;
+
+    if (actor.flags.mindActive) {
+      // 明心境：0 费技能优先；尽量把青溟剑势用于格挡/终结技·改，避免无意义耗尽。
+      if (normalAlt && estimateSkill(state, side, normalAlt).expectedDamage >= effectiveHp) return [normalAlt];
+      if (ultimateAlt && estimateSkill(state, side, ultimateAlt).expectedDamage >= effectiveHp) return [ultimateAlt];
+      if (normalAlt) return [normalAlt];
+      if (ultimateAlt) {
+        if ((actor.flags.mindRoundsLeft || 0) <= 1) return [ultimateAlt];
+        if (getMark(actor, 'qingming') >= 2 && enhancedAlt) return [enhancedAlt];
+        return [ultimateAlt];
+      }
+      // 长按进入的明心境：用普通技能·改与强化技能·改
+      if (enhancedAlt) return [enhancedAlt];
+      return [];
+    }
+
+    // 明心境外
+    if (normal && estimateSkill(state, side, normal).expectedDamage >= effectiveHp) return [normal];
+    if (enhanced && estimateSkill(state, side, enhanced).expectedDamage >= effectiveHp) return [enhanced];
+    if (ultimate) return [ultimate];
+    if (canEnterMindState(state, side)) return [mindEntryPseudoSkill()];
+    // 剑势 5 层时优先用「定风波」补到 6 层，随后长按进入明心境
+    if (enhanced && getMark(actor, 'sword') >= 5) return [enhanced];
+    if (normal) return [normal];
+    if (enhanced) return [enhanced];
+    return [];
+  }
+
   /** 贪心选择当前点数下收益最高的一招。 */
   function planAiTurn(state, side) {
     if (!state || state.phase !== side) return [];
@@ -1748,6 +2215,10 @@
     // 挽昼使用专用规划：旗令→终结技→终结技·改→烬痕循环，以及对手锁血处理。
     if (actor && actor.char && actor.char.id === 'wanqing') {
       return planWanqingTurn(state, side);
+    }
+    // 叶瞬光使用专用规划：剑势积层、长按/终结技进入明心境、青溟剑势与格挡。
+    if (actor && actor.char && actor.char.id === 'yeshunguang') {
+      return planYeshunguangTurn(state, side);
     }
     const target = side === 'player' ? state.enemy : state.player;
     const skills = getAvailableSkills(state, side);
@@ -1898,6 +2369,10 @@
     finishBattle: finishBattle,
     planAiTurn: planAiTurn,
     chooseAiSkill: chooseAiSkill,
+    canEnterMindState: canEnterMindState,
+    enterMindState: enterMindState,
+    getBlockPrompt: getBlockPrompt,
+    MIND_ENTRY_ID: MIND_ENTRY_ID,
     getFirstPlannedSkill: getFirstPlannedSkill,
     autoBattle: autoBattle,
     roundNumber: roundNumber,

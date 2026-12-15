@@ -727,6 +727,133 @@
           descHtml: '十二之弹贯穿时间。不消耗行动点，消耗 <span class="num">12</span> 层【时之弹】，造成 <span class="num">30</span> 点伤害。使用后冷却 <span class="num">2</span> 回合。'
         }
       ]
+    },
+    {
+      id: 'yeshunguang',
+      name: '叶瞬光',
+      alias: '虚狩',
+      title: '青溟司命',
+      glyph: '光',
+      portrait: 'assets/characters/yeshunguang_full.png',
+      avatar: 'assets/characters/yeshunguang_avatar.png',
+      color: '#3f8f86',
+      colorSoft: '#dff4f0',
+      colorDeep: '#225f5a',
+      element: '凛刃 / 青溟',
+      difficulty: '剑势 · 明心境',
+      quote: '“那是令我流连忘返的梦。”',
+      lore: '云岿山至宝青溟剑的剑主，天资卓绝的少女，被授予“虚狩·青溟司命”之名。她背负着青溟剑的秘密与代价，独自承受恐惧与孤独，内心却依然相信人性的美好。',
+      stats: { hp: 220 },
+      passive: {
+        type: 'mindState',
+        name: '照破无明',
+        descHtml: '【剑势】上限 <span class="num">9</span> 层，每使用 <span class="num">3</span> 次【普通技能】获得 <span class="num">1</span> 层；【明心境】期间不再增加（【明心境·分水行】不计入）。<br>当【剑势】达到 <span class="num">6</span> 层时，长按【普通技能】<span class="num">1.5</span> 秒，展开【以太帷幕·决裁】并进入【明心境】：消耗 <span class="num">6</span> 层【剑势】与 <span class="num">10%</span> 当前生命（向上取整，至少保留 <span class="num">1</span> 点生命），造成 <span class="num">6</span> 点伤害，并获得 <span class="num">6</span> 层【青溟剑势】。<br>【明心境】最多持续 <span class="num">6</span> 回合（从进入的当前回合算起）：普通技能变为【明心境·分水行】，强化技能变为【明心境·飞光】，且无法使用终结技；【青溟剑势】耗尽时提前结束。<br>在【明心境】中受到敌方技能攻击时，可消耗 <span class="num">1</span> 层【青溟剑势】格挡并反击 <span class="num">3</span> 点伤害：<span class="num">12</span> 点及以下伤害完全免疫；<span class="num">12</span> 点以上伤害减免 <span class="num">50%</span>（向上取整）。<br>通过【逐云惊霆】进入【明心境】时，终结技变为【斩妄开天】；若直到明心境结束仍未使用，将自动发动【斩妄开天】，伤害降为 <span class="num">12</span> 点（此自动版本不再受增伤/签运影响）。<br>通过长按【普通技能】进入【明心境】时，状态结束后自动对敌方造成 <span class="num">10</span> 点伤害。',
+        short: '照破无明 · 剑势积层 · 明心境 · 青溟格挡反击'
+      },
+      marks: [
+        {
+          id: 'sword',
+          name: '剑势',
+          glyph: '势',
+          target: 'self',
+          max: 9,
+          color: '#4b9b8d',
+          descHtml: '叶瞬光蓄积的剑势，最多 <span class="num">9</span> 层。每使用 <span class="num">3</span> 次普通技能获得 <span class="num">1</span> 层（【明心境】期间不增加）。达到 <span class="num">6</span> 层后可长按普通技能 <span class="num">1.5</span> 秒进入【明心境】，消耗 <span class="num">6</span> 层。',
+          startingValue: 0
+        },
+        {
+          id: 'qingming',
+          name: '青溟剑势',
+          glyph: '溟',
+          target: 'self',
+          max: 6,
+          color: '#3f7fb8',
+          descHtml: '青溟剑的剑势，最多 <span class="num">6</span> 层。进入【明心境】时获得 <span class="num">6</span> 层；格挡或【明心境·飞光】消耗 <span class="num">1</span> 层；【斩妄开天】消耗全部，每层额外造成 <span class="num">6</span> 点伤害；耗尽时提前结束【明心境】。',
+          startingValue: 0
+        }
+      ],
+      skills: [
+        {
+          id: 'yeshunguang_normal',
+          slot: 'normal',
+          type: 'normal',
+          name: '快剑',
+          cost: 1,
+          damage: 2,
+          brief: '1 点 · 2 伤害',
+          descHtml: '向前方进行至多四段斩击。消耗 <span class="num">1</span> 点，造成 <span class="num">2</span> 点伤害；每使用 <span class="num">3</span> 次普通技能，获得 <span class="num">1</span> 层【剑势】。'
+        },
+        {
+          id: 'yeshunguang_normal_alt',
+          slot: 'normal',
+          type: 'normal',
+          variant: true,
+          variantOf: 'yeshunguang_normal',
+          name: '明心境·分水行',
+          cost: 0,
+          damage: 8,
+          oncePerTurn: true,
+          noEscalation: true,
+          brief: '不耗点 · 8 伤害 · 每回合一次',
+          descHtml: '在【明心境】状态下踏地挥剑，向前方进行至多三段斩击。不消耗行动点，造成 <span class="num">8</span> 点伤害；每回合最多使用 <span class="num">1</span> 次。'
+        },
+        {
+          id: 'yeshunguang_enhanced',
+          slot: 'enhanced',
+          type: 'enhanced',
+          name: '定风波',
+          cost: 5,
+          damage: 6,
+          applyMarks: [{ id: 'sword', count: 1 }],
+          brief: '5 点 · 6 伤害 · 剑势 +1',
+          descHtml: '凝神定势，引剑斩出。消耗 <span class="num">5</span> 点，造成 <span class="num">6</span> 点伤害，自身获得 <span class="num">1</span> 层【剑势】。'
+        },
+        {
+          id: 'yeshunguang_enhanced_alt',
+          slot: 'enhanced',
+          type: 'enhanced',
+          variant: true,
+          variantOf: 'yeshunguang_enhanced',
+          name: '明心境·飞光',
+          cost: 0,
+          damage: 6,
+          noEscalation: true,
+          requires: [{ id: 'qingming', count: 1 }],
+          spendMarks: [{ id: 'qingming', count: 1 }],
+          brief: '不耗点 · 6 伤害 · 消耗1层青溟剑势',
+          descHtml: '在【明心境】中引【青溟剑势】化光斩出。不消耗行动点，消耗 <span class="num">1</span> 层【青溟剑势】，造成 <span class="num">6</span> 点伤害；可连续使用，直至青溟剑势耗尽。'
+        },
+        {
+          id: 'yeshunguang_ultimate',
+          slot: 'ultimate',
+          type: 'ultimate',
+          name: '逐云惊霆',
+          cost: 10,
+          cd: 3,
+          damage: 12,
+          selfHpCostPct: 0.15,
+          enterMind: true,
+          brief: '10 点 · 当前生命15% · 12 伤害 · 进入明心境 · 冷却3',
+          descHtml: '召唤剑阵，展开【以太帷幕·决裁】并进入【明心境】。消耗 <span class="num">10</span> 点与 <span class="num">15%</span> 当前生命（向上取整，至少保留 <span class="num">1</span> 点生命），造成 <span class="num">12</span> 点伤害，获得 <span class="num">6</span> 层【青溟剑势】；终结技变为【终结技·改】。使用后冷却 <span class="num">3</span> 回合（从下回合算起）。【明心境】期间无法再次使用终结技。'
+        },
+        {
+          id: 'yeshunguang_ultimate_alt',
+          slot: 'ultimate',
+          type: 'ultimate',
+          variant: true,
+          variantOf: 'yeshunguang_ultimate',
+          name: '斩妄开天',
+          cost: 0,
+          damage: 24,
+          noEscalation: true,
+          requires: [{ id: 'qingming', count: 1 }],
+          spendAllMarks: ['qingming'],
+          damagePerSpentMark: { id: 'qingming', ratio: 6 },
+          endMind: true,
+          brief: '不耗点 · 24 伤害 + 每层青溟+6 · 结束明心境',
+          descHtml: '在【明心境】中召唤巨剑斩落。不消耗行动点，造成 <span class="num">24</span> 点伤害，消耗全部【青溟剑势】，每层额外造成 <span class="num">6</span> 点伤害；使用后退出【明心境】并关闭【以太帷幕·决裁】。'
+        }
+      ]
     }
   ];
 

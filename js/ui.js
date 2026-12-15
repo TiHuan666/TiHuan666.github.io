@@ -24,7 +24,6 @@
     rolling: false,
     aiPicking: false,
     botScheduled: false,
-    autoEndScheduled: false,
     soundOn: true
   };
 
@@ -34,6 +33,7 @@
   let diceTimer = null;
   let routeCountdownTimer = null;
   let activeOverlay = null;
+  let suppressSkillClickUntil = 0;
 
   /* ------------------------------------------------------------------ */
   /* 基础工具                                                            */
@@ -71,7 +71,6 @@
       routeCountdownTimer = null;
     }
     App.botScheduled = false;
-    App.autoEndScheduled = false;
   }
 
   function randomIndex(length) {
@@ -102,8 +101,12 @@
 
   function skillExtraTags(skill) {
     let text = '';
-    if (skill.cd) text += '<span class="skill-cd-tag">冷却 ' + skill.cd + ' 回合</span>';
+    if (skill.cd) text += '<span class="skill-cd-tag">冷却 ' + skill.cd + ' 回合（从下回合算起）</span>';
     if (skill.variant) text += '<span class="skill-variant-tag">变体</span>';
+    if (skill.oncePerTurn) text += '<span class="skill-once-tag">每回合一次</span>';
+    if (skill.selfHpCostPct) text += '<span class="skill-cd-tag">消耗 ' + Math.round(skill.selfHpCostPct * 100) + '% 当前生命</span>';
+    if (skill.enterMind) text += '<span class="skill-cd-tag">进入明心境</span>';
+    if (skill.endMind) text += '<span class="skill-cd-tag">结束明心境</span>';
     return text;
   }
 
@@ -989,7 +992,6 @@
     App.battle.ladderAwarded = false;
     App.inputLocked = true;
     App.botScheduled = false;
-    App.autoEndScheduled = false;
     App.ladderAwarded = false;
     App.ladderResult = null;
     goScreen('battle');
@@ -1301,6 +1303,13 @@
           '</span>'
         );
       });
+      if (fighter.flags.mindActive) {
+        chips.push(
+          '<span class="mark-chip is-lit is-mind" title="【明心境】期间普通/强化技能变为·改；无法使用终结技；可消耗青溟剑势格挡并反击。">' +
+            '<i>明</i>明心境 · 余 ' + (fighter.flags.mindRoundsLeft || 0) + ' 回合' +
+          '</span>'
+        );
+      }
       dock.innerHTML = chips.join('');
       dock.hidden = chips.length === 0;
     });
@@ -1392,6 +1401,9 @@
     if (passive.type === 'timeBullet') {
       return !fighter.flags.timeBulletUsed && Core.getMark(fighter, 'clockbullet') >= 1;
     }
+    if (passive.type === 'mindState') {
+      return !!fighter.flags.mindActive || Core.getMark(fighter, 'sword') >= 6;
+    }
     return true;
   }
 
@@ -1408,6 +1420,15 @@
       }
       return passive.name + '：时之弹 ' + count + ' / 12 层' +
         (count >= 12 ? '（满层，下次获得将自动终结技）' : (count >= 1 ? '（致命伤害可触发免死效果，整场一次）' : '（尚无层数）'));
+    }
+    if (passive.type === 'mindState') {
+      const sword = Core.getMark(fighter, 'sword');
+      const qm = Core.getMark(fighter, 'qingming');
+      if (fighter.flags.mindActive) {
+        return passive.name + '：明心境（剩余 ' + (fighter.flags.mindRoundsLeft || 0) + ' 回合）· 青溟剑势 ' + qm + ' / 6 · 剑势 ' + sword + ' / 9';
+      }
+      return passive.name + '：剑势 ' + sword + ' / 9 · 普通技能进度 ' + (fighter.flags.normalProgress || 0) + ' / 3' +
+        (sword >= 6 ? '（长按普通技能可进入明心境）' : '');
     }
     return passive.name + '：' + stripHtml(passive.descHtml);
   }
@@ -1440,9 +1461,13 @@
     const battle = App.battle;
     if (!battle) return;
     const skills = Core.getSkills(battle, 'player');
+    const isYeling = battle.player.char.id === 'yeshunguang';
+    const canMindEntry = Core.canEnterMindState(battle, 'player');
     const html = skills.map(function (skill) {
       const availability = Core.getSkillAvailability(battle, 'player', skill);
-      const disabled = !availability.ok || App.inputLocked;
+      // 叶瞬光：剑势≥6 时长按普通技能可进入明心境；即使点数不足也允许长按。
+      const longPressEligible = isYeling && skill.slot === 'normal' && !skill.variant && canMindEntry;
+      const disabled = App.inputLocked || (!availability.ok && !longPressEligible);
       const costMain = skill.cost === 'all'
         ? '全部'
         : String(availability.cost != null ? availability.cost : skill.cost);
@@ -1450,10 +1475,13 @@
       let lockText = availability.text;
       if (availability.ok && App.inputLocked) lockText = '结算中';
       if (availability.reason === 'cooldown' || availability.reason === 'resource') lockText = '';
+      if (longPressEligible && !availability.ok) lockText = '长按 1.5 秒进入明心境';
       const tags = [];
       if (skill.variant) tags.push('<span class="skill-variant-tag">变体</span>');
+      if (longPressEligible) tags.push('<span class="skill-longpress-tag">长按 1.5s · 明心境</span>');
+      if (skill.oncePerTurn) tags.push('<span class="skill-once-tag">每回合一次</span>');
       const useCount = availability.useCount || 0;
-      if (useCount > 0) {
+      if (useCount > 0 && !skill.noEscalation) {
         tags.push('<span class="skill-escalation">本回合第 ' + (useCount + 1) + ' 次 · +' + useCount + '</span>');
       }
       if (availability.cdLeft > 0) {
@@ -1464,13 +1492,18 @@
       if (availability.requirements && availability.reason === 'resource') {
         tags.push('<span class="skill-req">' + availability.requirements + '</span>');
       }
-      const titleText = skill.name + ' · ' + (availability.ok ? '本次消耗 ' + (skill.cost === 'all' ? '全部点数' : availability.cost + ' 点') : availability.text);
+      const titleText = skill.name + ' · ' + (availability.ok ? '本次消耗 ' + (skill.cost === 'all' ? '全部点数' : availability.cost + ' 点') : availability.text) +
+        (longPressEligible ? '；长按 1.5 秒可进入【明心境】' : '');
       return '' +
         '<button class="skill-button skill-type-' + skill.type +
           (skill.variant ? ' is-variant' : '') +
           (disabled ? ' is-disabled' : '') +
           (availability.cdLeft > 0 ? ' is-cooling' : '') +
-          '" type="button" data-skill-id="' + skill.id + '"' + (disabled ? ' disabled' : '') +
+          (longPressEligible ? ' is-longpress-ready' : '') +
+          (availability.reason === 'mind' ? ' is-mind-locked' : '') +
+          '" type="button" data-skill-id="' + skill.id + '"' +
+          (longPressEligible ? ' data-longpress="mind"' : '') +
+          (disabled ? ' disabled' : '') +
           ' title="' + titleText + '">' +
           '<span class="skill-button-top"><span class="skill-kind">' + skillTypeLabel(skill.type) + '</span>' +
             '<span class="skill-cost"><b>' + costMain + '</b>' + costUnit + '</span></span>' +
@@ -1523,6 +1556,8 @@
     }
     if (skill.chakraCost) reqs.push('需要 查克拉 ' + skill.chakraCost + ' 层');
     if (skill.cost === 'all') reqs.push('消耗当前全部行动点');
+    if (skill.oncePerTurn) reqs.push('每回合最多使用 1 次');
+    if (skill.selfHpCostPct) reqs.push('消耗 ' + Math.round(skill.selfHpCostPct * 100) + '% 当前生命（至少保留 1 点）');
     const consume = [];
     (skill.consumeTargetMarks || []).forEach(function (item) {
       const def = Core.findMarkDef(item.id);
@@ -1643,11 +1678,24 @@
     } else if (battle.phase === 'enemy') {
       hint.textContent = '人机正在根据当前点数规划招式组合。';
     } else if (battle.phase === 'player') {
+      if (battle.player.char.id === 'yeshunguang') {
+        if (battle.player.flags.mindActive) {
+          hint.textContent = '【明心境】剩余 ' + (battle.player.flags.mindRoundsLeft || 0) +
+            ' 回合 · 青溟剑势 ' + Core.getMark(battle.player, 'qingming') +
+            ' 层：受到攻击时可格挡并反击；青溟剑势耗尽会提前结束；也可点击「结束回合」。';
+          return;
+        }
+        if (Core.canEnterMindState(battle, 'player')) {
+          hint.textContent = '【剑势】已有 ' + Core.getMark(battle.player, 'sword') +
+            ' 层：长按普通技能 1.5 秒可进入【明心境】（消耗 6 层剑势与 10% 当前生命，造成 6 点伤害）；短按仍使用普通技能，也可点击「结束回合」。';
+          return;
+        }
+      }
       const usable = Core.getAvailableSkills(battle, 'player');
       const chaos = battle.chaos.player || 0;
       const threshold = Core.CHAOS_THRESHOLD || 12;
       if (!usable.length) {
-        hint.textContent = '没有可发动的招式（可能是点数不足、冷却中或印记不足），本回合将自动结束。';
+        hint.textContent = '没有可发动的招式（可能是点数不足、冷却中或印记不足）；请点击「结束回合」。';
       } else {
         hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效，不保留）；混沌 ' + chaos + ' / ' + threshold +
           '（每消耗 1 点 +1）；技能冷却与印记条件可在技能栏查看。';
@@ -1661,11 +1709,53 @@
   /* 对局：玩家行动 / 敌方 AI / 回合流转                                  */
   /* ------------------------------------------------------------------ */
 
+  function triggerMindEntry() {
+    const battle = App.battle;
+    if (!battle || App.inputLocked || battle.phase !== 'player') return;
+    if (!Core.canEnterMindState(battle, 'player')) return;
+    const event = Core.performAction(battle, 'player', Core.MIND_ENTRY_ID);
+    if (!event) {
+      showToast('当前无法进入【明心境】。', 'warn');
+      return;
+    }
+    App.inputLocked = true;
+    Sound.click();
+    updateBattleUI();
+    playActionAnimation(event);
+    if (event.finished) {
+      later(function () {
+        App.inputLocked = false;
+        updateBattleUI();
+        showResult();
+      }, 1100);
+      return;
+    }
+    later(function () {
+      if (!App.battle || App.battle !== battle) return;
+      App.inputLocked = false;
+      updateBattleUI();
+      // 不再自动结束玩家回合：由玩家点击「结束回合」。
+    }, 850);
+  }
+
   function onSkillClick(skillId) {
     const battle = App.battle;
     if (!battle || App.inputLocked || battle.phase !== 'player') return;
+    if (Date.now() < suppressSkillClickUntil) return;
     const skill = battle.player.char.skills.find(function (item) { return item.id === skillId; });
     if (!skill) return;
+    // 剑势足够时，普通技能可长按进明心境；短按若点数不足，提示长按而非报错。
+    if (
+      battle.player.char.id === 'yeshunguang' &&
+      skillId === 'yeshunguang_normal' &&
+      Core.canEnterMindState(battle, 'player')
+    ) {
+      const check = Core.getSkillAvailability(battle, 'player', skill);
+      if (!check.ok) {
+        showToast('剑势已满 6 层：长按普通技能 1.5 秒可进入【明心境】。', 'info');
+        return;
+      }
+    }
     const event = Core.performAction(battle, 'player', skillId);
     if (!event) {
       showToast('当前无法发动这个招式。', 'warn');
@@ -1693,24 +1783,8 @@
     later(function () {
       App.inputLocked = false;
       updateBattleUI();
-      maybeAutoEndTurn();
+      // 不再自动结束玩家回合：即使没有可发动技能，也由玩家点击「结束回合」。
     }, 760);
-  }
-
-  function maybeAutoEndTurn() {
-    const battle = App.battle;
-    if (!battle || battle.phase !== 'player' || battle.phase === 'finished') return;
-    if (App.autoEndScheduled) return;
-    if (Core.getAvailableSkills(battle, 'player').length > 0) return;
-    App.autoEndScheduled = true;
-    updateHint();
-    later(function () {
-      App.autoEndScheduled = false;
-      if (!App.battle || App.battle.phase !== 'player' || App.battle.phase === 'finished') return;
-      if (Core.getAvailableSkills(App.battle, 'player').length === 0) {
-        endPlayerTurn(true);
-      }
-    }, 1250);
   }
 
   function endPlayerTurn(auto) {
@@ -1718,7 +1792,6 @@
     if (!battle || battle.phase !== 'player') return;
     if (App.inputLocked && !auto) return;
     App.inputLocked = true;
-    App.autoEndScheduled = false;
     const event = Core.endTurn(battle, 'player');
     updateBattleUI();
     Sound.click();
@@ -1756,10 +1829,65 @@
     updateBattleUI();
     if (battle.phase === 'enemy') {
       scheduleEnemyTurn(700);
-    } else if (battle.phase === 'player') {
-      if (Core.getAvailableSkills(battle, 'player').length === 0) {
-        maybeAutoEndTurn();
-      }
+    }
+    // 玩家回合即使没有可发动技能也不自动结束；需玩家点击「结束回合」（除非技能/效果强制结束）。
+  }
+
+  function openBlockPrompt(battle, skill, prompt, onChoice) {
+    const overlay = showOverlay(
+      '<div class="modal-card block-card">' +
+        '<span class="modal-seal">挡</span>' +
+        '<p class="eyebrow">BLOCK</p>' +
+        '<h3>是否格挡？</h3>' +
+        '<p>对手即将使用「' + skill.name + '」。消耗 <span class="num">1</span> 层【青溟剑势】可格挡并自动反击 <span class="num">3</span> 点伤害：</p>' +
+        '<p><b>12 点及以下伤害完全免疫；12 点以上伤害减免 50%。</b></p>' +
+        '<p>当前【青溟剑势】：<b>' + prompt.layers + ' / 6</b> 层' +
+          (prompt.layers <= 1 ? '（格挡后会耗尽并提前结束【明心境】）' : '') + '。</p>' +
+        '<div class="modal-actions">' +
+          '<button class="ghost-button" id="block-no" type="button">否 · 不格挡</button>' +
+          '<button class="primary-button" id="block-yes" type="button"><span>是 · 格挡</span></button>' +
+        '</div>' +
+      '</div>',
+      'modal-backdrop block-prompt'
+    );
+    // 必须明确选择：点击遮罩不关闭；Escape 视为“否”。
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) event.stopPropagation();
+    });
+    $('#block-no', overlay).addEventListener('click', function () {
+      closeOverlay();
+      Sound.click();
+      onChoice('no');
+    });
+    $('#block-yes', overlay).addEventListener('click', function () {
+      closeOverlay();
+      Sound.click();
+      onChoice('block');
+    });
+  }
+
+  function executeEnemyAction(current, skill) {
+    const event = Core.performAction(current, 'enemy', skill.id);
+    current.blockDecision = null;
+    if (!event) {
+      finishEnemyTurn();
+      return;
+    }
+    updateBattleUI();
+    playActionAnimation(event);
+    if (event.finished) {
+      later(showResult, 1150);
+      return;
+    }
+    if (event.forceEndTurn) {
+      later(finishEnemyTurn, 900);
+      return;
+    }
+    const remaining = Core.getAvailableSkills(current, 'enemy');
+    if (remaining.length === 0) {
+      later(finishEnemyTurn, 900);
+    } else {
+      later(function () { scheduleEnemyTurn(0); }, 900);
     }
   }
 
@@ -1777,27 +1905,19 @@
         finishEnemyTurn();
         return;
       }
-      const event = Core.performAction(current, 'enemy', skill.id);
-      if (!event) {
-        finishEnemyTurn();
+      // 叶瞬光【明心境】：敌人攻击前弹出格挡确认（是/否），再执行敌方技能。
+      const prompt = Core.getBlockPrompt(current, 'enemy', skill);
+      if (prompt) {
+        current.blockDecision = null;
+        openBlockPrompt(current, skill, prompt, function (decision) {
+          if (!App.battle || App.battle !== current || current.phase !== 'enemy') return;
+          current.blockDecision = decision;
+          executeEnemyAction(current, skill);
+        });
         return;
       }
-      updateBattleUI();
-      playActionAnimation(event);
-      if (event.finished) {
-        later(showResult, 1150);
-        return;
-      }
-      if (event.forceEndTurn) {
-        later(finishEnemyTurn, 900);
-        return;
-      }
-      const remaining = Core.getAvailableSkills(current, 'enemy');
-      if (remaining.length === 0) {
-        later(finishEnemyTurn, 900);
-      } else {
-        later(function () { scheduleEnemyTurn(0); }, 900);
-      }
+      current.blockDecision = null;
+      executeEnemyAction(current, skill);
     }, delay || 0);
   }
 
@@ -1826,6 +1946,52 @@
   function playActionAnimation(event) {
     const battle = App.battle;
     if (!battle) return;
+    if (event.type === 'mindEntry') {
+      const panel = event.side === 'player' ? $('#player-combatant') : $('#enemy-combatant');
+      const arena = $('#battle-arena');
+      arena.classList.remove('fx-vampire', 'fx-naruto', 'fx-shadow', 'fx-wanqing', 'fx-kurumi', 'fx-yeshunguang');
+      arena.classList.add('fx-yeshunguang');
+      if (panel) {
+        panel.classList.remove('is-attacking');
+        void panel.offsetWidth;
+        panel.classList.add('is-attacking');
+      }
+      spawnCombatTag(arena, '进入【明心境】', event.side);
+      if (event.swordCost > 0) spawnCombatTag(arena, '剑势 -' + event.swordCost, event.side);
+      if (event.hpCost > 0) {
+        spawnCombatTag(arena, '生命消耗 -' + event.hpCost, event.side);
+        spawnDamageNumber($('#damage-layer'), event.hpCost, event.side, false, 0, '生命消耗');
+      }
+      const entryTargetSide = event.side === 'player' ? 'enemy' : 'player';
+      const entryTargetPanel = entryTargetSide === 'player' ? $('#player-combatant') : $('#enemy-combatant');
+      const entryLayer = $('#damage-layer');
+      if (event.actualDamage != null) {
+        if (entryTargetPanel) {
+          entryTargetPanel.classList.remove('is-hit');
+          void entryTargetPanel.offsetWidth;
+          entryTargetPanel.classList.add('is-hit');
+        }
+        spawnCombatTag(arena, '明心境剑意 -' + event.actualDamage, entryTargetSide);
+        spawnDamageNumber(entryLayer, event.actualDamage, entryTargetSide, false, 120, '剑意');
+        const screenEl = $('#screen-battle');
+        if (screenEl) {
+          screenEl.classList.remove('is-shaking');
+          void screenEl.offsetWidth;
+          screenEl.classList.add('is-shaking');
+        }
+        Sound.hit(false);
+      } else {
+        Sound.click();
+      }
+      later(function () {
+        if (panel) panel.classList.remove('is-attacking');
+        if (entryTargetPanel) entryTargetPanel.classList.remove('is-hit');
+        const screenEl = $('#screen-battle');
+        if (screenEl) screenEl.classList.remove('is-shaking');
+        arena.classList.remove('fx-yeshunguang');
+      }, 700);
+      return;
+    }
     const attackerPanel = event.side === 'player' ? $('#player-combatant') : $('#enemy-combatant');
     const targetPanel = event.side === 'player' ? $('#enemy-combatant') : $('#player-combatant');
     const targetSide = event.side === 'player' ? 'enemy' : 'player';
@@ -1836,7 +2002,7 @@
     void targetPanel.offsetWidth;
     targetPanel.classList.add('is-hit');
     const arena = $('#battle-arena');
-    arena.classList.remove('fx-vampire', 'fx-naruto', 'fx-shadow', 'fx-wanqing', 'fx-kurumi');
+    arena.classList.remove('fx-vampire', 'fx-naruto', 'fx-shadow', 'fx-wanqing', 'fx-kurumi', 'fx-yeshunguang');
     arena.classList.add('fx-' + battle[event.side].id);
     const stage = $('#duel-stage');
     if (stage) {
@@ -1863,7 +2029,7 @@
       }, 220);
     }
     if (event.skill && event.skill.noDamage) {
-      spawnCombatTag(arena, '不造成伤害 · 仅凝聚七影', event.side === 'player' ? 'player' : 'enemy');
+      spawnCombatTag(arena, '不造成伤害' + (event.skillName ? ' · ' + event.skillName : ''), event.side === 'player' ? 'player' : 'enemy');
     }
     if (event.flagApplied) {
       spawnCombatTag(arena, '旗令增伤', event.side === 'player' ? 'player' : 'enemy');
@@ -1880,6 +2046,40 @@
     if (event.shieldAbsorbed > 0) {
       spawnCombatTag(arena, '护盾 -' + event.shieldAbsorbed, event.side === 'player' ? 'enemy' : 'player');
     }
+    if (event.hpCost > 0) {
+      spawnCombatTag(arena, '生命消耗 -' + event.hpCost, event.side === 'player' ? 'player' : 'enemy');
+      spawnDamageNumber(damageLayer, event.hpCost, event.side, false, 0, '生命消耗');
+    }
+    if (event.swordGain > 0) {
+      spawnCombatTag(arena, '剑势 +' + event.swordGain, event.side === 'player' ? 'player' : 'enemy');
+    }
+    if (event.mindEntry) {
+      spawnCombatTag(arena, '进入【明心境】', event.side === 'player' ? 'player' : 'enemy');
+    }
+    if (event.mindBlocked) {
+      spawnCombatTag(
+        arena,
+        event.mindBlockType === 'immune' ? '青溟格挡 · 完全免疫' : '青溟格挡 · 减免50%',
+        targetSide
+      );
+    }
+    if (event.counterDamage > 0) {
+      spawnCombatTag(arena, '反击 ' + event.counterDamage, targetSide);
+      later(function () {
+        spawnDamageNumber(damageLayer, event.counterDamage, event.side, false, 0, '反击');
+      }, 220);
+    }
+    (event.mindEnds || []).forEach(function (end) {
+      spawnCombatTag(arena, '退出【明心境】', end.side);
+      if (end.auto) {
+        const autoTarget = end.side === 'player' ? 'enemy' : 'player';
+        const isBurst = end.auto.kind === 'burst';
+        spawnCombatTag(arena, isBurst ? '明心境结束 · 自动 10 伤害' : '自动终结技·改 12', end.side);
+        later(function () {
+          spawnDamageNumber(damageLayer, end.auto.damage || 0, autoTarget, false, 0, isBurst ? '明心境结束' : '自动终结技·改');
+        }, 320);
+      }
+    });
 
     Sound.hit(event.critCount > 0 || event.forcedCrit);
     if (event.heal > 0) {
@@ -1891,7 +2091,7 @@
       attackerPanel.classList.remove('is-attacking');
       targetPanel.classList.remove('is-hit');
       screenEl.classList.remove('is-shaking', 'is-crit-flash');
-      arena.classList.remove('fx-vampire', 'fx-naruto', 'fx-shadow', 'fx-wanqing', 'fx-kurumi');
+      arena.classList.remove('fx-vampire', 'fx-naruto', 'fx-shadow', 'fx-wanqing', 'fx-kurumi', 'fx-yeshunguang');
     }, 700);
   }
 
@@ -2303,7 +2503,7 @@
         '<p class="eyebrow">HOW TO PLAY</p>' +
         '<h3>六道签华 · 玩法速览</h3>' +
         '<div class="guide-scroll">' +
-          '<div class="guide-step"><b>01</b><div><strong>模式与选角</strong><p>战斗分为不计段位的普通对战和累计星数的天梯赛。你和人机各选一名角色；五名角色的属性只有生命值（均为 100），各自拥有核心被动、普通技能、强化技能、终结技与专属印记。</p></div></div>' +
+          '<div class="guide-step"><b>01</b><div><strong>模式与选角</strong><p>战斗分为不计段位的普通对战和累计星数的天梯赛。你和人机各选一名角色；六名角色的属性只有生命值（数值各不相同），各自拥有核心被动、普通技能、强化技能、终结技与专属印记。</p></div></div>' +
           '<div class="guide-step"><b>02</b><div><strong>掷骰入局</strong><p>六条路线各有 25 个隐藏点数。掷出 1–6 点，对应踏上第 1–6 条路线；双方路线随即展示 5 秒。</p></div></div>' +
           '<div class="guide-step"><b>03</b><div><strong>开局抽签</strong><p>大吉、吉、平、凶、大凶，效果只对你生效并持续整局。签运会改变每格点数、你造成的伤害，以及混沌增益/减益的出现概率。</p></div></div>' +
           '<div class="guide-step"><b>04</b><div><strong>回合对决</strong><p>每回合比较双方当前格子的初始点数，点数大者先手。本回合获得的行动点只在本回合有效，不会保留到下一回合；技能按类型消耗点数与印记，终结技有冷却，单回合最多行动 8 次。</p></div></div>' +
@@ -2372,6 +2572,58 @@
       const button = event.target.closest('[data-skill-id]');
       if (button && !button.disabled) onSkillClick(button.getAttribute('data-skill-id'));
     });
+
+    // 叶瞬光：长按普通技能 1.5 秒进入【明心境】。
+    let longPressTimer = null;
+    let longPressButton = null;
+    function cancelLongPress() {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      if (longPressButton) {
+        longPressButton.classList.remove('is-pressing');
+        longPressButton = null;
+      }
+    }
+    $('#skill-bar').addEventListener('pointerdown', function (event) {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      if (event.target.closest('[data-skill-info]')) return;
+      const button = event.target.closest('[data-longpress="mind"]');
+      if (!button || button.disabled) return;
+      const battle = App.battle;
+      if (!battle || App.inputLocked || battle.phase !== 'player') return;
+      if (!Core.canEnterMindState(battle, 'player')) return;
+      cancelLongPress();
+      longPressButton = button;
+      button.classList.add('is-pressing');
+      longPressTimer = setTimeout(function () {
+        longPressTimer = null;
+        const current = App.battle;
+        if (
+          !current || current !== battle || App.inputLocked ||
+          current.phase !== 'player' || !Core.canEnterMindState(current, 'player')
+        ) {
+          if (longPressButton) longPressButton.classList.remove('is-pressing');
+          longPressButton = null;
+          return;
+        }
+        if (longPressButton) longPressButton.classList.remove('is-pressing');
+        longPressButton = null;
+        suppressSkillClickUntil = Date.now() + 900;
+        triggerMindEntry();
+      }, 1500);
+    });
+    $('#skill-bar').addEventListener('pointerout', function (event) {
+      if (!longPressButton) return;
+      if (event.relatedTarget && longPressButton.contains(event.relatedTarget)) return;
+      cancelLongPress();
+    });
+    window.addEventListener('pointerup', cancelLongPress);
+    window.addEventListener('pointercancel', cancelLongPress);
+    $('#skill-bar').addEventListener('contextmenu', function (event) {
+      if (event.target.closest('[data-longpress="mind"]')) event.preventDefault();
+    });
     $('#end-turn-button').addEventListener('click', function () {
       if (App.inputLocked) return;
       endPlayerTurn(false);
@@ -2408,7 +2660,15 @@
     document.addEventListener('keydown', function (event) {
       if (event.key === 'Escape') {
         const overlay = $('#overlay-root').firstElementChild;
-        if (overlay && overlay.classList.contains('modal-backdrop')) closeOverlay();
+        if (overlay && overlay.classList.contains('modal-backdrop')) {
+          // 格挡确认必须明确选择；Escape 视为“否 · 不格挡”，避免卡住敌方回合。
+          if (overlay.classList.contains('block-prompt')) {
+            const noBtn = $('#block-no', overlay);
+            if (noBtn) noBtn.click();
+            return;
+          }
+          closeOverlay();
+        }
       }
     });
   }
