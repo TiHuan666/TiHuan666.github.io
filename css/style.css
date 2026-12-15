@@ -2835,6 +2835,11 @@ ul {
   transform: rotate(-4deg);
 }
 
+.exit-penalty-card .exit-penalty-warn {
+  color: #9b3a2f;
+  font-weight: 700;
+}
+
 .surrender-card p:not(.eyebrow) {
   font-size: 12px;
   line-height: 1.8;
@@ -5906,6 +5911,11 @@ ul {
   background: rgba(237, 232, 228, 0.9);
 }
 
+.ladder-delta.is-penalty {
+  color: #8a5a0e;
+  background: rgba(248, 225, 168, 0.92);
+}
+
 .ladder-delta.is-promote {
   color: #8a5a0e;
   background: linear-gradient(135deg, #f8e1a2, #f3c96b);
@@ -5945,6 +5955,11 @@ ul {
 .ladder-tag.is-protect {
   color: #4e6e9e;
   background: rgba(221, 233, 249, 0.9);
+}
+
+.ladder-tag.is-penalty {
+  color: #8a5a0e;
+  background: rgba(248, 225, 168, 0.95);
 }
 
 .ladder-tag.is-draw {

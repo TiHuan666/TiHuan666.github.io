@@ -167,6 +167,7 @@
       flags: {
         substitutionUsed: false,
         timeBulletUsed: false,
+        lockTriggeredRound: null,
         altUlt: false
       },
       immuneRound: null
@@ -608,6 +609,7 @@
     if (layers < 1) return false;
     const opponent = fighter.side === 'player' ? state.enemy : state.player;
     fighter.flags.timeBulletUsed = true;
+    fighter.flags.lockTriggeredRound = state.round ? state.round.number : null;
     setMark(fighter, 'clockbullet', 0);
     pushLog(
       state,
@@ -623,6 +625,7 @@
     if (!passive || passive.type !== 'substitution') return false;
     if (fighter.flags.substitutionUsed) return false;
     fighter.flags.substitutionUsed = true;
+    fighter.flags.lockTriggeredRound = state.round ? state.round.number : null;
     pushLog(state, sideLabel(fighter.side) + '发动【替身之术】：免疫该次伤害，且本回合不再受到任何伤害。', 'buff');
     return true;
   }
@@ -1609,9 +1612,143 @@
     };
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 挽昼专用 AI：旗令 / 烬痕 / 终结技循环 + 对手锁血处理（2026-12-15）    */
+  /* ------------------------------------------------------------------ */
+
+  function targetLockInfo(state, target) {
+    const passive = target && target.char && target.char.passive;
+    if (!passive) return { available: false, kind: null };
+    if (passive.type === 'substitution') {
+      return { available: !target.flags.substitutionUsed, kind: 'substitution' };
+    }
+    if (passive.type === 'timeBullet') {
+      const layers = getMark(target, 'clockbullet');
+      return { available: !target.flags.timeBulletUsed && layers >= 1, kind: 'timeBullet', layers: layers };
+    }
+    return { available: false, kind: null };
+  }
+
+  function lockTriggeredThisRound(state, target) {
+    if (!state || !target) return false;
+    const roundNo = state.round ? state.round.number : null;
+    if (roundNo != null && target.flags && target.flags.lockTriggeredRound === roundNo) return true;
+    if (target.immuneRound != null && state.round && target.immuneRound >= state.round.number) return true;
+    return false;
+  }
+
+  function planWanqingTurn(state, side) {
+    if (!state || state.phase !== side) return [];
+    const pair = currentActorTarget(state, side);
+    const actor = pair.actor;
+    const target = pair.target;
+    const skills = getAvailableSkills(state, side);
+    if (!skills.length) return [];
+    // 对手的锁血已在本回合触发/当前免伤生效：别把后续技能和终结技浪费在免疫上，结束回合保留资源。
+    if (lockTriggeredThisRound(state, target)) return [];
+
+    const byId = {};
+    skills.forEach(function (skill) { byId[skill.id] = skill; });
+    const normal = byId.wanqing_flag || null;              // 执旌·聚锋（3 点，5 伤，烬痕+1、愿火+1）
+    const altNormal = byId.wanqing_flag_alt || null;       // 聚锋·燎原（0 点，13 伤，旗令+2）
+    const torch = byId.wanqing_torch || null;              // 燃灯（强化，5 点，7+2×烬痕，有旗令翻倍）
+    const ultimate = byId.wanqing_rebirth || null;         // 此愿，重塑万象（终结技，8 点）
+    const altUltimate = byId.wanqing_rebirth_alt || null;  // 万象归烬（终结技·改，0 点）
+    const banner = getMark(actor, 'banner');
+    const ember = getMark(target, 'ember');
+    const points = state.pools[side] || 0;
+    const shield = state.shields[target.side] || 0;
+    const effectiveHp = target.hp + shield;
+
+    function dmgOf(skill) {
+      return skill ? estimateSkill(state, side, skill).expectedDamage : 0;
+    }
+    function totalOf(skill) {
+      if (!skill) return 0;
+      const est = estimateSkill(state, side, skill);
+      return est.expectedDamage + (est.followUp || 0);
+    }
+    const normalDmg = dmgOf(normal);
+    const altNormalDmg = dmgOf(altNormal);
+    const torchDmg = dmgOf(torch);
+    const ultDmg = dmgOf(ultimate);
+    const altUltDmg = dmgOf(altUltimate);
+    const maxSingle = Math.max(normalDmg, altNormalDmg, torchDmg, ultDmg, altUltDmg);
+
+    const lock = targetLockInfo(state, target);
+    // 对手有锁血：只有进入“能被当前任一技能击败”的血量区间时才需要特殊处理；
+    // 血量还高时照常运转旗令/终结技循环，等打进区间再改用低伤害触发锁血。
+    const inLockRange = lock.available && effectiveHp <= maxSingle;
+
+    // 1) 锁血处理：用最低伤害的普通技能/普通技·改触发锁血，不拿终结技、终结技·改、强化技能去撞。
+    //    触发后（lockTriggeredThisRound）会直接结束回合，保住终结技/旗令/资源，下一回合收掉。
+    if (inLockRange) {
+      if (normal && normalDmg >= effectiveHp) return [normal];
+      if (altNormal && altNormalDmg >= effectiveHp) return [altNormal];
+      if (altNormal) return [altNormal];
+      if (normal) return [normal];
+      return [];
+    }
+
+    // 2) 对手无锁血（或锁血已用过/无时之弹）：可以直接击败时什么也不考虑，优先斩杀。
+    if (!lock.available) {
+      const killOrder = [altNormal, altUltimate, normal, torch, ultimate];
+      for (let i = 0; i < killOrder.length; i += 1) {
+        const sk = killOrder[i];
+        if (sk && totalOf(sk) >= effectiveHp) return [sk];
+      }
+    }
+
+    // 3) 愿火满 3 层：聚锋·燎原 0 费、+2 旗令，不耗点也不消耗旗令，几乎总是先打。
+    if (altNormal) return [altNormal];
+
+    // 4) 终结技·改：尽量打在烬痕上；烬痕未满 3 层且点数 ≥3 时先普通技补烬痕，再打终结技·改。
+    //    满 3 层直接打出，清空烬痕，让后续普通技能重新叠层（普通技能收益最大化）。
+    if (altUltimate) {
+      if (ember >= 3) return [altUltimate];
+      if (normal && points >= 3) return [normal];
+      return [altUltimate];
+    }
+
+    // 5) 终结技（未冷却且 8 点可用）：
+    if (ultimate) {
+      if (banner >= 1) {
+        // 尽量让终结技打在烬痕上：点数 ≥11 且烬痕为 0 时，先普通技补 1 层再终结技。
+        if (ember === 0 && points >= 11 && normal) return [normal];
+        return [ultimate];
+      }
+      // 没有旗令时优先叠旗令：先愿火→聚锋·燎原拿旗令，不裸打终结技。
+      if (normal) return [normal];
+      return [];
+    }
+
+    // 6) 强化技能：只在“不影响终结技/旗令/烬痕循环”时使用：
+    //    - 至少 2 层旗令（用 1 层后仍留 1 层给下一次终结技进阶）；
+    //    - 至少 1 层烬痕（打在烬痕上）；
+    //    - 当前开不出终结技（上面已处理可用终结技）；
+    //    - 烬痕未满且点数 ≥8 时先普通技补烬痕，再强化。
+    if (torch && banner >= 2 && ember >= 1 && points >= 5) {
+      if (ember < 3 && points >= 8 && normal) return [normal];
+      return [torch];
+    }
+
+    // 7) 普通技能：叠愿火/烬痕，为旗令与终结技循环做准备。
+    if (normal) return [normal];
+
+    // 8) 兜底：残局或异常状态下按低风险方式处理（不裸打终结技，不浪费旗令）。
+    if (torch && ember >= 1 && banner === 0) return [torch];
+    if (altUltimate) return [altUltimate];
+    return [];
+  }
+
   /** 贪心选择当前点数下收益最高的一招。 */
   function planAiTurn(state, side) {
     if (!state || state.phase !== side) return [];
+    const actor = side === 'player' ? state.player : state.enemy;
+    // 挽昼使用专用规划：旗令→终结技→终结技·改→烬痕循环，以及对手锁血处理。
+    if (actor && actor.char && actor.char.id === 'wanqing') {
+      return planWanqingTurn(state, side);
+    }
     const target = side === 'player' ? state.enemy : state.player;
     const skills = getAvailableSkills(state, side);
     if (!skills.length) return [];

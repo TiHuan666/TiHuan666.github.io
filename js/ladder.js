@@ -33,6 +33,8 @@
       total: 0,
       bestTier: 1,
       bestStars: 1,
+      penaltyPending: false,
+      routeActive: false,
       updatedAt: 0
     };
   }
@@ -53,6 +55,8 @@
     result.total = Math.max(0, Math.floor(Number(result.total) || 0));
     result.bestTier = Math.max(1, Math.min(result.tier, Math.floor(Number(result.bestTier) || result.tier)));
     result.bestStars = Math.max(1, Math.floor(Number(result.bestStars) || result.stars));
+    result.penaltyPending = result.penaltyPending === true;
+    result.routeActive = result.routeActive === true;
     result.updatedAt = Number(result.updatedAt) || 0;
     return result;
   }
@@ -109,6 +113,16 @@
 
   function nextWinPreview(profile) {
     const data = normalize(profile);
+    if (data.penaltyPending) {
+      return {
+        base: 0,
+        bonus: 0,
+        total: 0,
+        promotion: false,
+        penalty: true,
+        text: '下一场天梯不计星（逃避惩罚）'
+      };
+    }
     const bonus = streakBonus(data.streak + 1);
     if (!isGod(data) && data.stars >= maxStars(data.tier)) {
       return {
@@ -143,6 +157,7 @@
   function applyResult(profile, result) {
     const beforeProfile = normalize(profile);
     const next = normalize(profile);
+    const hadPenalty = next.penaltyPending === true;
     const before = {
       tier: beforeProfile.tier,
       stars: beforeProfile.stars,
@@ -163,6 +178,9 @@
       capped: false,
       streakBefore: before.streak,
       streakAfter: before.streak,
+      penaltyBefore: hadPenalty,
+      penaltyApplied: false,
+      penaltyConsumed: false,
       note: ''
     };
 
@@ -171,6 +189,15 @@
       next.total += 1;
       next.streak += 1;
       details.streakAfter = next.streak;
+
+      if (hadPenalty) {
+        // 逃避惩罚场次：胜利不加星、不晋级；胜场与连胜仍计。
+        details.baseStars = 0;
+        details.bonusStars = 0;
+        details.starDelta = 0;
+        details.capped = false;
+        details.note = '逃避惩罚：本局胜利不计星、不晋级（胜场与连胜仍计）。';
+      } else {
       details.baseStars = 3;
       details.bonusStars = streakBonus(next.streak);
 
@@ -214,6 +241,7 @@
           '，共 +' + details.starDelta + ' 星' +
           (details.capped ? '（已达本阶最高星级，等待下一场胜利进阶）' : '') + '。';
       }
+      }
     } else if (result === 'loss') {
       next.losses += 1;
       next.total += 1;
@@ -230,10 +258,16 @@
         details.starDelta = next.stars - beforeStars;
         details.note = '失败 -2 星，连胜清空。';
       }
+      if (hadPenalty) {
+        details.note += '（逃避惩罚场次：失败仍按正常失败结算，惩罚已消耗）';
+      }
     } else if (result === 'draw') {
       next.draws += 1;
       next.total += 1;
-      if (isGod(next)) {
+      if (hadPenalty) {
+        details.starDelta = 0;
+        details.note = '逃避惩罚：本局平局不计星（连胜保留）。';
+      } else if (isGod(next)) {
         next.stars += 1;
         details.starDelta = 1;
         details.note = '平局 +1 星，连胜保留。';
@@ -249,6 +283,11 @@
       throw new Error('未知的天梯结算结果：' + result);
     }
 
+    if (hadPenalty) {
+      next.penaltyPending = false;
+      details.penaltyApplied = true;
+      details.penaltyConsumed = true;
+    }
     next.updatedAt = Date.now();
     const bestComparison = compareRank(next.tier, next.stars, next.bestTier, next.bestStars);
     if (bestComparison > 0) {
@@ -270,6 +309,41 @@
     if (winner === 'player') return 'win';
     if (winner === 'draw') return 'draw';
     return 'loss';
+  }
+
+  /** 标记“逃避惩罚”：下一场天梯结算不计星；同时结束本局路线活动标记。 */
+  function markPenalty(profile) {
+    const next = normalize(profile);
+    next.penaltyPending = true;
+    next.routeActive = false;
+    next.updatedAt = Date.now();
+    return next;
+  }
+
+  /** 进入路线界面（已看到对手角色）：记录“路线进行中”，用于识别直接关闭/刷新页面逃避。 */
+  function beginRoute(profile) {
+    const next = normalize(profile);
+    next.routeActive = true;
+    next.updatedAt = Date.now();
+    return next;
+  }
+
+  /** 正常进入对局：结束路线活动标记，不影响已有/待执行的逃避惩罚。 */
+  function clearActiveRoute(profile) {
+    const next = normalize(profile);
+    next.routeActive = false;
+    next.updatedAt = Date.now();
+    return next;
+  }
+
+  /** 启动时恢复：上次在路线界面直接关闭/刷新页面（未进入对局）→ 记为逃避惩罚。 */
+  function recoverAbandonedRoute(profile) {
+    const next = normalize(profile);
+    if (!next.routeActive) return next;
+    next.routeActive = false;
+    next.penaltyPending = true;
+    next.updatedAt = Date.now();
+    return next;
   }
 
   function getStorage() {
@@ -321,6 +395,10 @@
     streakText: streakText,
     nextWinPreview: nextWinPreview,
     applyResult: applyResult,
+    markPenalty: markPenalty,
+    beginRoute: beginRoute,
+    clearActiveRoute: clearActiveRoute,
+    recoverAbandonedRoute: recoverAbandonedRoute,
     resultToKey: resultToKey,
     loadProfile: loadProfile,
     saveProfile: saveProfile,

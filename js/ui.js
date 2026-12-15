@@ -8,6 +8,8 @@
   const App = {
     screen: 'home',
     mode: null,
+    pendingMode: null,
+    routeMode: null,
     ladderProfile: null,
     ladderAwarded: false,
     ladderResult: null,
@@ -343,6 +345,8 @@
     App.battle = null;
     App.aiPicking = false;
     App.mode = null;
+    App.pendingMode = null;
+    App.routeMode = null;
     App.ladderAwarded = false;
     App.ladderResult = null;
     goScreen('home');
@@ -356,6 +360,8 @@
 
   function openModeSelect() {
     App.mode = null;
+    App.pendingMode = null;
+    App.routeMode = null;
     App.battle = null;
     App.ladderAwarded = false;
     App.ladderResult = null;
@@ -401,6 +407,7 @@
   function chooseMode(mode) {
     if (mode !== 'normal' && mode !== 'ladder') return;
     App.mode = mode;
+    App.pendingMode = mode;
     App.ladderProfile = Ladder.loadProfile();
     Sound.click();
     openSelect();
@@ -420,6 +427,7 @@
           '<div class="guide-step"><b>03</b><div><strong>段位保护</strong><p>每阶 10 星之前失败不掉星。达到 10 星后失败才会扣星；不会因失败而降阶。</p></div></div>' +
           '<div class="guide-step"><b>04</b><div><strong>连胜加成</strong><p>连胜 2–3 局：胜利额外 +1 星；连胜 4–9 局：额外 +3 星；连胜 10 局及以上：额外 +5 星。晋级场次的星级奖励会被晋级替代。</p></div></div>' +
           '<div class="guide-step"><b>05</b><div><strong>晋级与上限</strong><p>达到本阶最高星级时，下一场胜利晋级；普通对局不计入天梯。投降按失败结算。</p></div></div>' +
+          '<div class="guide-step"><b>06</b><div><strong>逃避惩罚</strong><p>进入路线界面、看到对手角色后再退出，视为逃避本场：下一场天梯赛不计星（胜利/平局不加星、不晋级；失败仍按正常失败结算；胜场与连胜仍计）。退出时会弹出二次确认；直接关闭或刷新页面也会被视为退出，重开游戏后补记惩罚。</p></div></div>' +
           '<p class="guide-note">天梯进度保存在本机浏览器中，清理浏览器数据会一并清除。</p>' +
         '</div>' +
         '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>知道了</span></button></div>' +
@@ -585,7 +593,12 @@
   }
 
   function openSelect() {
+    // 从路线界面返回时保留天梯/普通模式；pendingMode 记录本次选择的模式。
+    if (App.routeMode === 'ladder' || App.pendingMode === 'ladder') App.mode = 'ladder';
+    else if (App.routeMode === 'normal' || App.pendingMode === 'normal') App.mode = 'normal';
     if (App.mode !== 'ladder') App.mode = 'normal';
+    App.battle = null;
+    App.routeMode = null;
     App.playerChar = null;
     App.enemyChar = null;
     App.routes = null;
@@ -621,9 +634,13 @@
     const modeLabelEl = $('#select-mode-label');
     const modeIndicator = $('#select-mode-indicator');
     if (modeLabelEl) {
-      modeLabelEl.textContent = App.mode === 'ladder'
-        ? '天梯赛 · ' + Ladder.rankLabel(Ladder.loadProfile())
-        : '普通对战';
+      if (App.mode === 'ladder') {
+        const profile = Ladder.loadProfile();
+        modeLabelEl.textContent = '天梯赛 · ' + Ladder.rankLabel(profile) +
+          (profile.penaltyPending ? ' · 下一场不计星' : '');
+      } else {
+        modeLabelEl.textContent = '普通对战';
+      }
       modeIndicator.classList.toggle('is-ladder', App.mode === 'ladder');
     }
     if (App.playerChar) {
@@ -702,10 +719,58 @@
   /* 六道签途 / 骰子                                                     */
   /* ------------------------------------------------------------------ */
 
+  function openRouteExitConfirm() {
+    const profile = Ladder.loadProfile();
+    const already = !!profile.penaltyPending;
+    const overlay = showOverlay(
+      '<div class="modal-card surrender-card exit-penalty-card">' +
+        '<span class="modal-seal">退</span>' +
+        '<p class="eyebrow">LEAVE RANKED MATCH</p>' +
+        '<h3>退出本场天梯？</h3>' +
+        '<p>你已看到对手角色。此时退出将视为<strong>逃避本场对局</strong>：<strong>下一局天梯赛不计星</strong>——胜利/平局不加星、不晋级；失败仍按正常失败结算；胜场与连胜仍会记录。</p>' +
+        '<p>直接关闭或刷新页面也会被视为退出，重开游戏后自动补记为下一场不计星。</p>' +
+        (already ? '<p class="exit-penalty-warn">你已有待执行的逃避惩罚：下一场天梯仍不会加星（重复退出不会叠加）。</p>' : '') +
+        '<div class="modal-actions">' +
+          '<button class="ghost-button" id="route-exit-cancel" type="button">继续对局</button>' +
+          '<button class="danger-button" id="route-exit-confirm" type="button">确认退出</button>' +
+        '</div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) closeOverlay();
+    });
+    $('#route-exit-cancel', overlay).addEventListener('click', function () {
+      closeOverlay();
+      Sound.click();
+    });
+    $('#route-exit-confirm', overlay).addEventListener('click', function () {
+      const next = Ladder.markPenalty(Ladder.loadProfile());
+      Ladder.saveProfile(next);
+      App.ladderProfile = next;
+      closeOverlay();
+      Sound.click();
+      openSelect();
+    });
+  }
+
   function prepareRoute() {
+    // 在本局开始时锁定模式，避免中途退出路线界面后丢失天梯标记。
+    App.routeMode = (App.pendingMode === 'ladder' || App.mode === 'ladder') ? 'ladder' : 'normal';
+    App.mode = App.routeMode;
+    if (App.mode === 'ladder') {
+      // 记录“已进入路线界面（对手已可见）”：若直接关闭/刷新页面，启动时补记逃避惩罚。
+      const routeProfile = Ladder.beginRoute(Ladder.loadProfile());
+      Ladder.saveProfile(routeProfile);
+      App.ladderProfile = routeProfile;
+    }
     App.routes = Core.generateRoutes(Math.random);
     App.playerDie = 0;
     App.enemyDie = 0;
+    const routeBack = document.querySelector('#screen-route [data-action="back-select"]');
+    if (routeBack) {
+      routeBack.innerHTML = '<span>←</span> ' + (App.mode === 'ladder' ? '退出本场' : '重选角色');
+    }
     setAvatar($('#route-player-avatar'), App.playerChar);
     setAvatar($('#route-enemy-avatar'), App.enemyChar);
     $('#route-player-name').textContent = App.playerChar.name;
@@ -901,6 +966,16 @@
     closeOverlay();
     const playerRoute = App.routes[App.playerDie - 1];
     const enemyRoute = App.routes[App.enemyDie - 1];
+    const battleMode = (App.routeMode === 'ladder' || App.pendingMode === 'ladder' || App.mode === 'ladder') ? 'ladder' : 'normal';
+    App.mode = battleMode;
+    App.pendingMode = null;
+    App.routeMode = null;
+    if (battleMode === 'ladder') {
+      // 正常进入对局：结束路线活动标记；已有的逃避惩罚（上一场退出造成）仍然保留给本场结算。
+      const routeProfile = Ladder.clearActiveRoute(Ladder.loadProfile());
+      Ladder.saveProfile(routeProfile);
+      App.ladderProfile = routeProfile;
+    }
     App.tag = Core.drawTag(Math.random);
     App.battle = Core.createBattle({
       playerChar: App.playerChar,
@@ -909,6 +984,9 @@
       enemyRoute: enemyRoute,
       tag: App.tag
     });
+    // 模式随战斗对象保存：即使中途页面状态被切换，本场仍按开局时的模式结算。
+    App.battle.ladderMode = battleMode === 'ladder';
+    App.battle.ladderAwarded = false;
     App.inputLocked = true;
     App.botScheduled = false;
     App.autoEndScheduled = false;
@@ -944,10 +1022,14 @@
 
     const modeBadge = $('#battle-mode-badge');
     if (modeBadge) {
-      modeBadge.textContent = App.mode === 'ladder' ? '天梯' : '普通';
-      modeBadge.classList.toggle('is-ladder', App.mode === 'ladder');
-      if (App.mode === 'ladder') {
-        modeBadge.title = '天梯赛 · ' + Ladder.rankLabel(Ladder.loadProfile());
+      const isLadderBattle = !!(battle && battle.ladderMode);
+      const ladderProfile = isLadderBattle ? Ladder.loadProfile() : null;
+      const penalty = !!(ladderProfile && ladderProfile.penaltyPending);
+      modeBadge.textContent = isLadderBattle ? (penalty ? '天梯·惩罚' : '天梯') : '普通';
+      modeBadge.classList.toggle('is-ladder', isLadderBattle);
+      if (isLadderBattle) {
+        modeBadge.title = '天梯赛 · ' + Ladder.rankLabel(ladderProfile) +
+          (penalty ? ' · 本场为逃避惩罚场次：不计星' : '');
       } else {
         modeBadge.title = '普通对战 · 不计天梯段位';
       }
@@ -1869,10 +1951,15 @@
   function buildLadderResultHtml(details) {
     if (!details) return '';
     const isPromotion = !!details.promotion;
+    const isPenalty = !!details.penaltyApplied;
+    const penaltyLoss = isPenalty && details.result === 'loss';
     const delta = details.starDelta;
     let deltaClass = 'is-even';
     let deltaText = '±0';
-    if (isPromotion) {
+    if (isPenalty && !penaltyLoss) {
+      deltaClass = 'is-penalty';
+      deltaText = '不计星';
+    } else if (isPromotion) {
       deltaClass = 'is-promote';
       deltaText = '晋级';
     } else if (delta > 0) {
@@ -1883,17 +1970,28 @@
       deltaText = String(delta);
     }
     const tags = [];
+    if (isPenalty) {
+      tags.push('<span class="ladder-tag is-penalty">' + (penaltyLoss ? '逃避惩罚场次' : '逃避惩罚 · 不计星') + '</span>');
+    }
     if (details.result === 'win') {
-      tags.push('<span class="ladder-tag is-win">胜 +3</span>');
-      if (details.bonusStars > 0) tags.push('<span class="ladder-tag is-streak">连胜 +' + details.bonusStars + '</span>');
-      if (isPromotion) tags.push('<span class="ladder-tag is-promote">晋级奖励</span>');
+      if (isPenalty) {
+        tags.push('<span class="ladder-tag is-win">胜（不计星）</span>');
+      } else {
+        tags.push('<span class="ladder-tag is-win">胜 +3</span>');
+        if (details.bonusStars > 0) tags.push('<span class="ladder-tag is-streak">连胜 +' + details.bonusStars + '</span>');
+        if (isPromotion) tags.push('<span class="ladder-tag is-promote">晋级奖励</span>');
+      }
     } else if (details.result === 'loss') {
       if (details.protected) tags.push('<span class="ladder-tag is-protect">段位保护</span>');
       else tags.push('<span class="ladder-tag is-lose">失败 -2</span>');
       tags.push('<span class="ladder-tag is-lose">连胜清空</span>');
     } else {
-      tags.push('<span class="ladder-tag is-draw">平局 +' + (details.starDelta > 0 ? '1' : '0') + '</span>');
-      if (details.capped) tags.push('<span class="ladder-tag is-protect">已达上限</span>');
+      if (isPenalty) {
+        tags.push('<span class="ladder-tag is-draw">平（不计星）</span>');
+      } else {
+        tags.push('<span class="ladder-tag is-draw">平局 +' + (details.starDelta > 0 ? '1' : '0') + '</span>');
+        if (details.capped) tags.push('<span class="ladder-tag is-protect">已达上限</span>');
+      }
     }
     const promotionHtml = isPromotion
       ? '<div class="ladder-promotion">' +
@@ -1938,24 +2036,28 @@
     const resultClass = isWin ? 'is-win' : isDraw ? 'is-draw' : 'is-lose';
     const stats = battle.stats;
 
+    // 以“这场战斗开局时锁定的模式”为准，避免退出路线等操作影响结算；
+    // 结算标记挂在 battle 上，下一局（新的 battle 对象）一定重新结算，不会被上一局卡住。
+    const isLadderBattle = !!(battle.ladderMode === true || (battle.ladderMode == null && App.mode === 'ladder'));
     let ladderDetails = App.ladderResult;
-    if (App.mode === 'ladder' && !App.ladderAwarded) {
+    if (isLadderBattle && !battle.ladderAwarded) {
       const profile = Ladder.loadProfile();
       ladderDetails = Ladder.applyResult(profile, Ladder.resultToKey(result.winner));
       Ladder.saveProfile(ladderDetails.profile);
       App.ladderProfile = ladderDetails.profile;
       App.ladderResult = ladderDetails;
       App.ladderAwarded = true;
+      battle.ladderAwarded = true;
     }
-    const ladderHtml = App.mode === 'ladder' ? buildLadderResultHtml(ladderDetails) : '';
-    const modeNote = App.mode === 'ladder'
+    const ladderHtml = isLadderBattle ? buildLadderResultHtml(ladderDetails) : '';
+    const modeNote = isLadderBattle
       ? '<span class="result-mode-chip is-ladder">天梯赛</span>'
       : '<span class="result-mode-chip">普通对战 · 不计天梯星数</span>';
 
     const overlay = showOverlay(
-      '<div class="result-panel ' + resultClass + (App.mode === 'ladder' ? ' has-ladder' : '') + '">' +
+      '<div class="result-panel ' + resultClass + (isLadderBattle ? ' has-ladder' : '') + '">' +
         '<div class="result-petals" aria-hidden="true"></div>' +
-        '<p class="eyebrow">' + kicker + (App.mode === 'ladder' ? ' · 天梯赛' : ' · 普通对战') + ' · 第 ' + result.rounds + ' 回合</p>' +
+        '<p class="eyebrow">' + kicker + (isLadderBattle ? ' · 天梯赛' : ' · 普通对战') + ' · 第 ' + result.rounds + ' 回合</p>' +
         '<h2 class="result-title">' + title + '</h2>' +
         '<p class="result-reason">' + reason + '</p>' +
         '<div class="result-duel">' +
@@ -1972,7 +2074,7 @@
         ladderHtml +
         '<div class="result-mode-row">' + modeNote + '</div>' +
         '<div class="result-actions">' +
-          '<button class="primary-button" id="result-again" type="button"><span>再战一局</span><small>' + (App.mode === 'ladder' ? '继续天梯' : '重新选择角色') + '</small></button>' +
+          '<button class="primary-button" id="result-again" type="button"><span>再战一局</span><small>' + (isLadderBattle ? '继续天梯' : '重新选择角色') + '</small></button>' +
           '<button class="ghost-button result-home" id="result-home" type="button">返回主页</button>' +
         '</div>' +
         '<p class="result-footnote">签运只影响你 · 伤害与回复一律向上取整 · 行动点不跨回合保留</p>' +
@@ -1984,7 +2086,11 @@
     else if (isDraw) Sound.draw();
     else Sound.lose();
     $('#result-again', overlay).addEventListener('click', function () {
+      const wasLadder = !!(App.battle && App.battle.ladderMode);
       App.battle = null;
+      App.mode = wasLadder ? 'ladder' : 'normal';
+      App.pendingMode = App.mode;
+      App.routeMode = null;
       openSelect();
     });
     $('#result-home', overlay).addEventListener('click', function () {
@@ -2239,6 +2345,12 @@
         else if (action === 'back-modes') openModeSelect();
         else if (action === 'back-select') {
           if (App.rolling) return;
+          if (App.mode === 'ladder' || App.routeMode === 'ladder' || App.pendingMode === 'ladder') {
+            // 已看到对手角色：退出需二次确认，并给下一场天梯加“不计星”惩罚。
+            openRouteExitConfirm();
+            return;
+          }
+          if (App.routeMode === 'normal') App.mode = 'normal';
           openSelect();
         }
         return;
@@ -2311,7 +2423,21 @@
       if (saved === 'off') App.soundOn = false;
     } catch (e) { /* 忽略 */ }
     updateSoundButtons();
+    const loadedLadder = Ladder.loadProfile();
+    const hadAbandonedRoute = loadedLadder.routeActive === true;
+    const recoveredLadder = Ladder.recoverAbandonedRoute(loadedLadder);
+    if (hadAbandonedRoute) {
+      Ladder.saveProfile(recoveredLadder);
+      App.ladderProfile = recoveredLadder;
+    } else {
+      App.ladderProfile = loadedLadder;
+    }
     goScreen('home');
+    if (hadAbandonedRoute) {
+      later(function () {
+        showToast('检测到上次在路线界面直接退出：已记入逃避惩罚，下一场天梯不计星。', 'warn');
+      }, 500);
+    }
   }
 
   if (document.readyState === 'loading') {
