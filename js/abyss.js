@@ -1,0 +1,511 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(require('./data.js'));
+  } else {
+    root.PaperWarAbyss = factory(root.PaperWarData);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (DATA) {
+  'use strict';
+
+  const STORAGE_KEY = 'paperwar_abyss_v1';
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const ABYSS = (DATA && DATA.ABYSS) || {
+    BOSS_HP: 400,
+    ROUND_LIMIT: 25,
+    SCORE_THRESHOLD: 1200,
+    ROUND_BLOCK: 25,
+    CHAOS_THRESHOLD: 6,
+    LIMITED_COUNT: 3,
+    TROPHY_STARS: { silver: 3, gold: 6, red: 9 },
+    SCORE_STAGES: [
+      { from: 1, to: 5, mult: 5 },
+      { from: 6, to: 10, mult: 3 },
+      { from: 11, to: 15, mult: 1.5 },
+      { from: 16, to: 25, mult: 1 },
+      { from: 26, to: null, mult: 0.75 }
+    ]
+  };
+  const CHARACTER_IDS = ((DATA && DATA.CHARACTERS) || []).map(function (char) { return char.id; });
+
+  function pad2(value) {
+    return String(value).padStart(2, '0');
+  }
+
+  function dateKeyOf(date) {
+    return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+  }
+
+  function normalizeNow(now) {
+    if (typeof now === 'number' && isFinite(now)) return now;
+    if (now instanceof Date && !isNaN(now.getTime())) return now.getTime();
+    return Date.now();
+  }
+
+  /** 当前期信息：按本地自然日每 24 小时更新（每日 00:00 切换）。 */
+  function periodInfo(now) {
+    const time = normalizeNow(now);
+    const d = new Date(time);
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1, 0, 0, 0, 0);
+    const key = dateKeyOf(d);
+    const dayNumber = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
+    return {
+      key: key,
+      index: dayNumber,
+      label: key,
+      startAt: start.getTime(),
+      endAt: end.getTime(),
+      remainingMs: Math.max(0, end.getTime() - time),
+      limitedIds: getLimitedIds(key)
+    };
+  }
+
+  function formatRemaining(ms) {
+    const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return pad2(h) + ':' + pad2(m) + ':' + pad2(s);
+  }
+
+  function hashString(text) {
+    let h = 2166136261;
+    const str = String(text || '');
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** 每期随机限定 3 名角色；以日期为种子，同一天所有设备结果一致。 */
+  function getLimitedIds(periodKey) {
+    const ids = CHARACTER_IDS.slice();
+    const random = mulberry32(hashString('abyss-limited:' + String(periodKey || '')));
+    for (let i = ids.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(random() * (i + 1));
+      const tmp = ids[i];
+      ids[i] = ids[j];
+      ids[j] = tmp;
+    }
+    return ids.slice(0, Math.min(ABYSS.LIMITED_COUNT, ids.length));
+  }
+
+  function getLimitedCharacters(periodKey) {
+    return getLimitedIds(periodKey).map(function (id) {
+      return DATA.getCharacter(id);
+    }).filter(Boolean);
+  }
+
+  function getBoss() {
+    return DATA && DATA.ABYSS_BOSS ? DATA.ABYSS_BOSS : null;
+  }
+
+  /** 单回合得分系数：1-5 回合 ×5；6-10 ×3；11-15 ×1.5；16-25 ×1；25 回合后 ×0.75。 */
+  function stageMultiplier(round) {
+    const stages = ABYSS.SCORE_STAGES || [];
+    for (let i = 0; i < stages.length; i += 1) {
+      const stage = stages[i];
+      const from = stage.from || 1;
+      const to = stage.to == null ? Infinity : stage.to;
+      if (round >= from && round <= to) return stage.mult;
+    }
+    return 0.75;
+  }
+
+  function scoreForRound(round, damage) {
+    const dmg = Math.max(0, Number(damage) || 0);
+    return dmg * stageMultiplier(round);
+  }
+
+  /**
+   * 本局总分：按回合累计“玩家对渊主造成的伤害”×阶段系数，求和后保留 1 位小数。
+   * 回合数由战斗结算给定；没有回合数的伤害不计。
+   */
+  function computeScore(damageByRound, rounds) {
+    const totalRounds = Math.max(0, Math.round(Number(rounds) || 0));
+    let total = 0;
+    const map = damageByRound || {};
+    for (let round = 1; round <= totalRounds; round += 1) {
+      total += scoreForRound(round, map[round] || 0);
+    }
+    return Math.round(total * 10) / 10;
+  }
+
+  function scoreTable() {
+    return (ABYSS.SCORE_STAGES || []).map(function (stage) {
+      return {
+        from: stage.from,
+        to: stage.to,
+        mult: stage.mult,
+        label: stage.from + '–' + (stage.to == null ? '∞' : stage.to) + ' 回合',
+        text: '×' + stage.mult
+      };
+    });
+  }
+
+  /** 三个星级条件；第三个条件的分数门槛可由配置调整。 */
+  function starConditions(threshold, roundLimit) {
+    const scoreNeed = threshold != null ? threshold : ABYSS.SCORE_THRESHOLD;
+    const limit = roundLimit != null ? roundLimit : ABYSS.ROUND_LIMIT;
+    return [
+      { id: 'win', title: '击败渊主', desc: '成功击败当期渊主（渊主生命归零）' },
+      { id: 'round', title: limit + ' 回合内完成', desc: '在 ' + limit + ' 回合内击败渊主' },
+      { id: 'score', title: '达到 ' + scoreNeed + ' 分', desc: '本局总得分达到 ' + scoreNeed + ' 分' }
+    ];
+  }
+
+  /**
+   * 结算一次挑战：星星条件彼此独立——
+   * 1) 击败渊主；2) 在 25 回合内完成挑战（需击败）；3) 达到 1200 分。
+   * 未满足的条件不给星；得分条件不要求胜利（但满星自然要求胜利且在 25 回合内）。
+   */
+  function evaluateRun(run, options) {
+    const source = run || {};
+    const opts = options || {};
+    const threshold = opts.threshold != null ? opts.threshold : ABYSS.SCORE_THRESHOLD;
+    const roundLimit = opts.roundLimit != null ? opts.roundLimit : ABYSS.ROUND_LIMIT;
+    const rounds = Math.max(0, Math.round(Number(source.rounds) || 0));
+    const win = source.win != null ? !!source.win : source.winner === 'player';
+    const score = source.score != null
+      ? Math.round((Number(source.score) || 0) * 10) / 10
+      : computeScore(source.damageByRound, rounds);
+    const conditions = [
+      { id: 'win', earned: win, text: starConditions(threshold, roundLimit)[0].desc },
+      { id: 'round', earned: win && rounds > 0 && rounds <= roundLimit, text: '在 ' + roundLimit + ' 回合内完成挑战（本局 ' + rounds + ' 回合）' },
+      { id: 'score', earned: score >= threshold, text: '达到 ' + threshold + ' 分（本局 ' + formatScore(score) + ' 分）' }
+    ];
+    const stars = conditions.reduce(function (sum, item) { return sum + (item.earned ? 1 : 0); }, 0);
+    return {
+      win: win,
+      rounds: rounds,
+      score: score,
+      threshold: threshold,
+      roundLimit: roundLimit,
+      conditions: conditions,
+      stars: stars
+    };
+  }
+
+  function formatScore(score) {
+    const value = Math.round((Number(score) || 0) * 10) / 10;
+    return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  }
+
+  function emptyRecord() {
+    return { stars: 0, score: 0, rounds: 0, win: false, conditions: [], at: 0 };
+  }
+
+  function normalizeRecord(record) {
+    const base = emptyRecord();
+    const src = record && typeof record === 'object' ? record : {};
+    const stars = Math.max(0, Math.min(3, Math.floor(Number(src.stars) || 0)));
+    return {
+      stars: stars,
+      score: Math.max(0, Math.round((Number(src.score) || 0) * 10) / 10),
+      rounds: Math.max(0, Math.floor(Number(src.rounds) || 0)),
+      win: src.win === true,
+      conditions: Array.isArray(src.conditions) ? src.conditions.map(function (c) {
+        return { id: c && c.id, earned: !!(c && c.earned), text: c && c.text };
+      }) : [],
+      at: Number(src.at) || 0
+    };
+  }
+
+  /** 保留“获得星星最多的一次成绩”；星数相同则保留分数更高（再同则回合更少）的一次。 */
+  function isBetterRecord(candidate, current) {
+    const a = normalizeRecord(candidate);
+    const b = normalizeRecord(current);
+    if (a.stars !== b.stars) return a.stars > b.stars;
+    if (a.score !== b.score) return a.score > b.score;
+    if (a.rounds !== b.rounds) return a.rounds < b.rounds;
+    return false;
+  }
+
+  function recordFromEvaluation(evaluation, now) {
+    return {
+      stars: evaluation.stars,
+      score: evaluation.score,
+      rounds: evaluation.rounds,
+      win: evaluation.win,
+      conditions: evaluation.conditions.map(function (c) {
+        return { id: c.id, earned: c.earned, text: c.text };
+      }),
+      at: normalizeNow(now)
+    };
+  }
+
+  function trophiesForStars(totalStars) {
+    const total = Math.max(0, Math.floor(Number(totalStars) || 0));
+    return {
+      red: total >= (ABYSS.TROPHY_STARS.red || 9) ? 1 : 0,
+      gold: total >= (ABYSS.TROPHY_STARS.gold || 6) ? 1 : 0,
+      silver: total >= (ABYSS.TROPHY_STARS.silver || 3) ? 1 : 0
+    };
+  }
+
+  function trophyTotal(trophies) {
+    return (trophies.red || 0) + (trophies.gold || 0) + (trophies.silver || 0);
+  }
+
+  function emptyTrophies() {
+    return { red: 0, gold: 0, silver: 0 };
+  }
+
+  function createDefaultState() {
+    return {
+      version: 1,
+      periodKey: null,
+      stars: {},
+      trophies: emptyTrophies(),
+      history: [],
+      updatedAt: 0
+    };
+  }
+
+  function normalizeState(state) {
+    const base = createDefaultState();
+    const src = state && typeof state === 'object' ? state : {};
+    const result = Object.assign(base, src);
+    result.version = 1;
+    result.periodKey = typeof src.periodKey === 'string' && src.periodKey ? src.periodKey : null;
+    result.stars = {};
+    if (src.stars && typeof src.stars === 'object') {
+      Object.keys(src.stars).forEach(function (charId) {
+        if (CHARACTER_IDS.indexOf(charId) === -1) return;
+        result.stars[charId] = normalizeRecord(src.stars[charId]);
+      });
+    }
+    const trophies = src.trophies && typeof src.trophies === 'object' ? src.trophies : {};
+    result.trophies = {
+      red: Math.max(0, Math.floor(Number(trophies.red) || 0)),
+      gold: Math.max(0, Math.floor(Number(trophies.gold) || 0)),
+      silver: Math.max(0, Math.floor(Number(trophies.silver) || 0))
+    };
+    result.history = Array.isArray(src.history) ? src.history.slice(-30).map(function (item) {
+      return {
+        periodKey: item && item.periodKey ? String(item.periodKey) : '',
+        stars: Math.max(0, Math.floor(Number(item && item.stars) || 0)),
+        red: Math.max(0, Math.floor(Number(item && item.red) || 0)),
+        gold: Math.max(0, Math.floor(Number(item && item.gold) || 0)),
+        silver: Math.max(0, Math.floor(Number(item && item.silver) || 0)),
+        at: Number(item && item.at) || 0
+      };
+    }) : [];
+    result.updatedAt = Number(result.updatedAt) || 0;
+    return result;
+  }
+
+  function getStarsTotal(state) {
+    const data = normalizeState(state);
+    let total = 0;
+    Object.keys(data.stars).forEach(function (charId) {
+      total += data.stars[charId].stars || 0;
+    });
+    return Math.max(0, Math.min(9, total));
+  }
+
+  function getTrophies(state) {
+    return normalizeState(state).trophies;
+  }
+
+  function getRecord(state, charId) {
+    const data = normalizeState(state);
+    return data.stars[charId] ? normalizeRecord(data.stars[charId]) : emptyRecord();
+  }
+
+  /**
+   * 结算上一期并发奖杯；每期只在切换时结算一次。
+   * - 3 星 → 银杯；6 星 → 金杯 + 银杯；9 星 → 红杯 + 金杯 + 银杯（可同时获得）。
+   * - 若一次跨过多期，只结算存储的那一期，不补发空白期。
+   * - 时钟回拨（当前日期早于存储期）不结算、不重置。
+   */
+  function settleIfNeeded(state, now) {
+    const current = periodInfo(now);
+    const data = normalizeState(state);
+    if (!data.periodKey) {
+      data.periodKey = current.key;
+      data.updatedAt = normalizeNow(now);
+      return { state: data, period: current, settlement: null, changed: true };
+    }
+    if (data.periodKey === current.key) {
+      return { state: data, period: current, settlement: null, changed: false };
+    }
+    if (data.periodKey > current.key) {
+      // 时钟回拨：保留原期数据，不结算。
+      return { state: data, period: current, settlement: null, changed: false, clockRollback: true };
+    }
+    const oldKey = data.periodKey;
+    const oldStars = getStarsTotal(data);
+    const award = trophiesForStars(oldStars);
+    data.trophies = {
+      red: (data.trophies.red || 0) + award.red,
+      gold: (data.trophies.gold || 0) + award.gold,
+      silver: (data.trophies.silver || 0) + award.silver
+    };
+    if (trophyTotal(award) > 0 || oldStars > 0) {
+      data.history.push({
+        periodKey: oldKey,
+        stars: oldStars,
+        red: award.red,
+        gold: award.gold,
+        silver: award.silver,
+        at: normalizeNow(now)
+      });
+      data.history = data.history.slice(-30);
+    }
+    data.periodKey = current.key;
+    data.stars = {};
+    data.updatedAt = normalizeNow(now);
+    return {
+      state: data,
+      period: current,
+      changed: true,
+      settlement: {
+        settled: true,
+        periodKey: oldKey,
+        stars: oldStars,
+        trophies: award,
+        trophyTotal: trophyTotal(award),
+        newPeriodKey: current.key
+      }
+    };
+  }
+
+  function settlementText(settlement) {
+    if (!settlement) return '';
+    const award = settlement.trophies || emptyTrophies();
+    const parts = [];
+    if (award.red) parts.push('红奖杯×' + award.red);
+    if (award.gold) parts.push('金奖杯×' + award.gold);
+    if (award.silver) parts.push('银奖杯×' + award.silver);
+    return '上期深渊结算：累计 ' + settlement.stars + ' 星' +
+      (parts.length ? '，获得 ' + parts.join('、') : '，未获得奖杯');
+  }
+
+  function storageAvailable() {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage !== null;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function loadState() {
+    if (!storageAvailable()) return createDefaultState();
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return createDefaultState();
+      return normalizeState(JSON.parse(raw));
+    } catch (e) {
+      return createDefaultState();
+    }
+  }
+
+  function saveState(state) {
+    const data = normalizeState(state);
+    data.updatedAt = Date.now();
+    if (storageAvailable()) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch (e) { /* 忽略存储异常 */ }
+    }
+    return data;
+  }
+
+  /** 进入深渊/启动时调用：自动结算上一期并保存。 */
+  function ensureCurrent(now) {
+    const loaded = loadState();
+    const synced = settleIfNeeded(loaded, now);
+    let saved = synced.state;
+    if (synced.changed) saved = saveState(synced.state);
+    return {
+      state: synced.state,
+      period: synced.period,
+      settlement: synced.settlement,
+      changed: synced.changed,
+      clockRollback: !!synced.clockRollback
+    };
+  }
+
+  /**
+   * 记录一次挑战：只保留星数最多的一次成绩；返回是否刷新最佳。
+   */
+  function recordRun(charId, run, now, options) {
+    const current = periodInfo(now);
+    const synced = ensureCurrent(now);
+    const data = synced.state;
+    const evaluation = run && run.stars != null && run.conditions && run.score != null
+      ? run
+      : evaluateRun(run, options);
+    const candidate = recordFromEvaluation(evaluation, now);
+    const previous = data.stars[charId] ? normalizeRecord(data.stars[charId]) : emptyRecord();
+    const improved = isBetterRecord(candidate, previous);
+    if (improved) data.stars[charId] = candidate;
+    const saved = saveState(data);
+    return {
+      state: saved,
+      period: current,
+      evaluation: evaluation,
+      record: normalizedRecordOrEmpty(saved.stars[charId]),
+      previous: previous,
+      improved: improved,
+      settlement: synced.settlement
+    };
+  }
+
+  function normalizedRecordOrEmpty(record) {
+    return record ? normalizeRecord(record) : emptyRecord();
+  }
+
+  function resetState() {
+    const fresh = createDefaultState();
+    return saveState(fresh);
+  }
+
+  return {
+    STORAGE_KEY: STORAGE_KEY,
+    ABYSS: ABYSS,
+    periodInfo: periodInfo,
+    formatRemaining: formatRemaining,
+    getLimitedIds: getLimitedIds,
+    getLimitedCharacters: getLimitedCharacters,
+    getBoss: getBoss,
+    stageMultiplier: stageMultiplier,
+    scoreForRound: scoreForRound,
+    computeScore: computeScore,
+    scoreTable: scoreTable,
+    starConditions: starConditions,
+    evaluateRun: evaluateRun,
+    formatScore: formatScore,
+    emptyRecord: emptyRecord,
+    normalizeRecord: normalizeRecord,
+    isBetterRecord: isBetterRecord,
+    trophiesForStars: trophiesForStars,
+    trophyTotal: trophyTotal,
+    emptyTrophies: emptyTrophies,
+    createDefaultState: createDefaultState,
+    normalizeState: normalizeState,
+    getStarsTotal: getStarsTotal,
+    getTrophies: getTrophies,
+    getRecord: getRecord,
+    settleIfNeeded: settleIfNeeded,
+    settlementText: settlementText,
+    loadState: loadState,
+    saveState: saveState,
+    ensureCurrent: ensureCurrent,
+    recordRun: recordRun,
+    resetState: resetState
+  };
+});

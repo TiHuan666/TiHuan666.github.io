@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="六道签华——六名角色立绘、六道签途、混沌涌动、专属印记、技能冷却与天梯段位的二次元单机回合制小游戏。">
+  <meta name="description" content="六道签华——六名角色立绘、六道签途、混沌涌动、专属印记、技能冷却、天梯段位与深渊试炼的二次元单机回合制小游戏。">
   <title>六道签华 · Rokudou Senka</title>
   <script>
     (function () {
@@ -79,7 +79,7 @@
             <span class="menu-card-copy">
               <span class="menu-card-kicker">BATTLE</span>
               <span class="menu-card-label">战斗</span>
-              <span class="menu-card-desc">普通对战 / 天梯段位赛，选择角色开始对弈</span>
+              <span class="menu-card-desc">普通对战 / 天梯段位赛 / 深渊试炼，选择你的战场</span>
             </span>
             <span class="menu-card-arrow">→</span>
           </button>
@@ -146,6 +146,17 @@
           <span class="mode-ladder-next" id="mode-ladder-next">本场胜利预计 +3 星</span>
           <span class="mode-cta mode-cta-ladder">进入天梯 <em>→</em></span>
         </button>
+
+        <button class="mode-card mode-abyss" data-mode="abyss" type="button">
+          <span class="mode-card-top"><span>ABYSS · TRIAL</span><i>每24小时更新</i></span>
+          <span class="mode-emblem">渊</span>
+          <span class="mode-card-title">深渊</span>
+          <span class="mode-card-desc">每期一位渊主、三名限定角色。<br>在 10 回合输出窗口内击破渊主，争夺三星与奖杯。</span>
+          <span class="mode-feature-row">
+            <span>3 名限定</span><span>三星挑战</span><span>奖杯</span>
+          </span>
+          <span class="mode-cta">进入深渊 <em>→</em></span>
+        </button>
       </div>
 
       <div class="ladder-brief">
@@ -160,6 +171,44 @@
       </div>
 
       <div class="mode-cast" id="mode-cast" aria-hidden="true"></div>
+    </section>
+
+    <!-- 深渊 -->
+    <section id="screen-abyss" class="screen screen-page screen-abyss" aria-label="深渊">
+      <header class="abyss-header">
+        <div class="abyss-header-left">
+          <button class="back-button" data-action="go-modes" type="button"><span>←</span> 退出</button>
+          <div class="abyss-countdown" id="abyss-countdown" title="距离下一期深渊更新">
+            <span>距本期更新</span>
+            <strong id="abyss-countdown-time">--:--:--</strong>
+          </div>
+        </div>
+        <div class="page-heading abyss-heading">
+          <p class="eyebrow">ABYSS · TRIAL OF THE DEEP</p>
+          <h2>深渊</h2>
+          <p class="abyss-period" id="abyss-period-label">本期 · ----</p>
+        </div>
+        <div class="abyss-header-right">
+          <div class="abyss-trophies" id="abyss-trophies" aria-label="拥有的奖杯"></div>
+          <button class="ghost-button abyss-rules-btn" data-action="open-abyss-rules" type="button">深渊规则</button>
+        </div>
+      </header>
+
+      <div class="abyss-layout">
+        <div class="abyss-boss-area">
+          <p class="abyss-area-kicker">当期深渊之主</p>
+          <button class="abyss-boss-card" id="abyss-boss-card" type="button" aria-label="查看渊主技能"></button>
+          <p class="abyss-boss-hint">点击渊主查看被动与全部技能</p>
+        </div>
+        <div class="abyss-limited-area">
+          <div class="abyss-limited-head">
+            <strong>本期限定角色</strong>
+            <small>点击头像挑战 · 点击星星查看条件 · 不限挑战次数</small>
+          </div>
+          <div class="abyss-characters" id="abyss-characters"></div>
+          <div class="abyss-progress" id="abyss-progress-line"></div>
+        </div>
+      </div>
     </section>
 
     <!-- 角色图鉴 -->
@@ -297,7 +346,7 @@
         <div class="battle-round-pill">
           <span class="round-label">ROUND</span>
           <strong id="battle-round-number">1</strong>
-          <span class="round-total">/ 25</span>
+          <span class="round-total" id="battle-round-total">/ 25</span>
         </div>
         <span class="battle-mode-badge" id="battle-mode-badge">普通</span>
         <div class="battle-tag-banner" id="battle-tag-banner">
@@ -317,7 +366,7 @@
         <div class="combatant-avatar enemy-avatar" id="battle-enemy-avatar"><span>?</span><b class="avatar-ring"></b></div>
         <div class="combatant-body">
           <div class="combatant-name-row">
-            <span class="side-tag">人机</span>
+            <span class="side-tag" id="battle-enemy-side-tag">人机</span>
             <strong id="battle-enemy-name">对手</strong>
             <span class="combatant-title" id="battle-enemy-title"></span>
             <span class="passive-chip" id="enemy-passive-chip"></span>
@@ -332,7 +381,7 @@
             <button class="chaos-badge" id="enemy-chaos-badge" data-chaos-side="enemy" type="button" title="查看混沌与效果">
               <span class="chaos-badge-label">混沌</span>
               <b id="enemy-chaos-value">0</b>
-              <small>/ 12</small>
+              <small id="enemy-chaos-max">/ 12</small>
               <i class="chaos-badge-fill" id="enemy-chaos-fill"></i>
             </button>
             <span class="shield-chip" id="enemy-shield-chip" hidden>盾 0</span>
@@ -434,7 +483,7 @@
               <button class="chaos-badge" id="player-chaos-badge" data-chaos-side="player" type="button" title="查看混沌与效果">
                 <span class="chaos-badge-label">混沌</span>
                 <b id="player-chaos-value">0</b>
-                <small>/ 12</small>
+                <small id="player-chaos-max">/ 12</small>
                 <i class="chaos-badge-fill" id="player-chaos-fill"></i>
               </button>
               <span class="shield-chip" id="player-shield-chip" hidden>盾 0</span>
@@ -475,6 +524,7 @@
   <script src="js/data.js"></script>
   <script src="js/core.js"></script>
   <script src="js/ladder.js"></script>
+  <script src="js/abyss.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>

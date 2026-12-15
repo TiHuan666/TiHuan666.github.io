@@ -11,6 +11,35 @@
   const ROUTE_LENGTH = 25;
   const CHAOS_THRESHOLD = 12;
 
+  /** 深渊模式：每 24 小时一期；BOSS 生命固定 400；玩家只能获得有益混沌（6 点触发）。 */
+  const ABYSS = {
+    id: 'abyss',
+    BOSS_HP: 400,
+    ROUND_LIMIT: 25,
+    SCORE_THRESHOLD: 1200,
+    ROUND_BLOCK: 25,
+    CHAOS_THRESHOLD: 6,
+    LIMITED_COUNT: 3,
+    CORE_VULNERABILITY: 1.2,
+    ENRAGE_DAMAGE_BONUS: 0.5,
+    // 渊主通用机制参数（2026-12-15 平衡；全部是通用规则，不针对具体角色）：
+    // - 星核稳固：每回合最多承受 ROUND_DAMAGE_CAP 点伤害；
+    // - 星核吸收：每次技能行动最多造成 ACTION_DAMAGE_CAP 点伤害；
+    // - 噬能：不消耗行动点（0 费）的技能伤害降低 ZERO_COST_DAMAGE_REDUCTION；
+    // - 噬击：渊主攻击不可格挡/反击（技能 unblockable）。
+    ROUND_DAMAGE_CAP: 62,
+    ACTION_DAMAGE_CAP: 24,
+    ZERO_COST_DAMAGE_REDUCTION: 0.55,
+    TROPHY_STARS: { silver: 3, gold: 6, red: 9 },
+    SCORE_STAGES: [
+      { from: 1, to: 5, mult: 5 },
+      { from: 6, to: 10, mult: 3 },
+      { from: 11, to: 15, mult: 1.5 },
+      { from: 16, to: 25, mult: 1 },
+      { from: 26, to: null, mult: 0.75 }
+    ]
+  };
+
   const ROUTE_NUMERALS = ['壹', '贰', '叁', '肆', '伍', '陆'];
   const ROUTE_NAMES = ['云间道', '落樱径', '青岚坡', '赤霞关', '听雨廊', '星垂原'];
 
@@ -857,6 +886,94 @@
     }
   ];
 
+  /**
+   * 深渊 BOSS：噬星渊主。不进入普通角色池/选角，只用于深渊挑战。
+   * 设计要点（经 6 名角色模拟验证，满星率均 >= 30%，得分条件保持 1200）：
+   * - 生命固定 400；
+   * - 无回合上限；每打完 25 回合且双方存活，就再次随机分配 25 格路线（双方）。
+   * - 星核稳固：每回合最多受到 62 点伤害（超出部分被吸收），跨回合不累计；
+   * - 星核吸收：每次技能行动最多造成 24 点伤害（单次行动超出部分被吸收）；
+   * - 噬能：不消耗行动点（0 费）的技能伤害降低 55%；
+   * - 噬击：渊主的所有攻击无法被格挡或反击。
+   * - 前 10 回合「渊核裸露」：玩家对其造成的技能伤害 +120%；
+   * - 第 11 回合起「核心闭合/暴走」：不再易伤，自身造成的伤害 +50%；
+   * - 技能：蚀星爪 3费8伤+星蚀；暗潮噬 5费12伤+引爆星蚀(每层+2)；万渊归寂 9费18伤+引爆星蚀(每层+3)，冷却2；
+   * - 【星蚀】由普通技叠加，强化技/终结技引爆（每层 +2 / +3）；
+   * - BOSS 不获得混沌，只使用普通/强化/终结技。
+   */
+  const ABYSS_BOSS = {
+    id: 'abyss_boss',
+    name: '噬星渊主',
+    alias: '深渊',
+    title: '渊核之主',
+    glyph: '渊',
+    color: '#6b4c9a',
+    colorSoft: '#ece4f7',
+    colorDeep: '#2f2350',
+    element: '深渊',
+    difficulty: '400 生命 · 10 回合输出窗口',
+    quote: '“星辰坠入深渊，连回声也被吞没。”',
+    lore: '沉眠于六道签途尽头的巨大造物，以坠落的星辰为食。它的核心在最初十个回合裸露在外；一旦核心闭合，渊主便会带着暴走的暗潮碾碎来者。',
+    stats: { hp: 400 },
+    passive: {
+      type: 'abyssBoss',
+      name: '渊核裸露',
+      descHtml: '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">120%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">62</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">55%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>渊主不会获得混沌值，也不会受到任何混沌效果影响。',
+      short: '前10回合易伤 · 第11回合起暴走 · 星核稳固62/回合 · 星核吸收24/行动 · 噬能克0费 · 攻击不可格挡'
+    },
+    marks: [
+      {
+        id: 'abyss_star',
+        name: '星蚀',
+        glyph: '蚀',
+        target: 'enemy',
+        max: 3,
+        color: '#9a6bd8',
+        descHtml: '渊主留在目标身上的星蚀，最多 <span class="num">3</span> 层。渊主的强化技【暗潮噬】与终结技【万渊归寂】会消耗全部星蚀，每层分别额外造成 <span class="num">2</span> / <span class="num">3</span> 点伤害。',
+        startingValue: 0
+      }
+    ],
+    skills: [
+      {
+        id: 'abyss_claw',
+        slot: 'normal',
+        type: 'normal',
+        name: '蚀星爪',
+        cost: 3,
+        damage: 8,
+        unblockable: true,
+        applyMarks: [{ id: 'abyss_star', count: 1 }],
+        brief: '3 点 · 8 伤害 · 星蚀 +1',
+        descHtml: '向前方挥出蚀星之爪。消耗 <span class="num">3</span> 点，造成 <span class="num">8</span> 点伤害，并在目标身上留下 <span class="num">1</span> 层【星蚀】。'
+      },
+      {
+        id: 'abyss_tide',
+        slot: 'enhanced',
+        type: 'enhanced',
+        name: '暗潮噬',
+        cost: 5,
+        damage: 12,
+        unblockable: true,
+        consumeTargetMarks: [{ id: 'abyss_star', perStack: 2 }],
+        brief: '5 点 · 12 伤害 · 引爆星蚀（每层+2）',
+        descHtml: '引暗潮吞噬目标。消耗 <span class="num">5</span> 点，造成 <span class="num">12</span> 点伤害，消耗目标全部【星蚀】，每层额外造成 <span class="num">2</span> 点伤害。'
+      },
+      {
+        id: 'abyss_ruin',
+        slot: 'ultimate',
+        type: 'ultimate',
+        name: '万渊归寂',
+        cost: 9,
+        damage: 18,
+        unblockable: true,
+        cd: 2,
+        consumeTargetMarks: [{ id: 'abyss_star', perStack: 3 }],
+        brief: '9 点 · 18 伤害 · 引爆星蚀（每层+3）· 冷却2',
+        descHtml: '深渊之门洞开，万籁归于寂灭。消耗 <span class="num">9</span> 点，造成 <span class="num">18</span> 点伤害，消耗目标全部【星蚀】，每层额外造成 <span class="num">3</span> 点伤害；冷却 <span class="num">2</span> 回合（从下回合算起）。'
+      }
+    ]
+  };
+
   const SKILL_TYPE_LABEL = {
     normal: '普通技能',
     enhanced: '强化技能',
@@ -876,10 +993,12 @@
   }
 
   return {
-    VERSION: '2.2.0',
+    VERSION: '2.3.2',
     ROUTE_COUNT: ROUTE_COUNT,
     ROUTE_LENGTH: ROUTE_LENGTH,
     CHAOS_THRESHOLD: CHAOS_THRESHOLD,
+    ABYSS: ABYSS,
+    ABYSS_BOSS: ABYSS_BOSS,
     ROUTE_NUMERALS: ROUTE_NUMERALS,
     ROUTE_NAMES: ROUTE_NAMES,
     TAGS: TAGS,
@@ -887,6 +1006,7 @@
     CHARACTERS: CHARACTERS,
     SKILL_TYPE_LABEL: SKILL_TYPE_LABEL,
     getCharacter: getCharacter,
+    getAbyssBoss: function () { return ABYSS_BOSS; },
     getTag: getTag,
     getChaosEffect: getChaosEffect
   };

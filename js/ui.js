@@ -4,6 +4,7 @@
   const DATA = window.PaperWarData;
   const Core = window.PaperWarCore;
   const Ladder = window.PaperWarLadder;
+  const Abyss = window.PaperWarAbyss;
 
   const App = {
     screen: 'home',
@@ -13,6 +14,8 @@
     ladderProfile: null,
     ladderAwarded: false,
     ladderResult: null,
+    abyssState: null,
+    abyssPeriod: null,
     playerChar: null,
     enemyChar: null,
     routes: null,
@@ -32,6 +35,7 @@
   let uiGeneration = 0;
   let diceTimer = null;
   let routeCountdownTimer = null;
+  let abyssTimer = null;
   let activeOverlay = null;
   let suppressSkillClickUntil = 0;
 
@@ -69,6 +73,10 @@
     if (routeCountdownTimer) {
       clearInterval(routeCountdownTimer);
       routeCountdownTimer = null;
+    }
+    if (abyssTimer) {
+      clearInterval(abyssTimer);
+      abyssTimer = null;
     }
     App.botScheduled = false;
   }
@@ -166,6 +174,10 @@
   }
 
   function portraitImg(char, className, alt) {
+    if (!char) return '';
+    if (!char.portrait) {
+      return '<span class="portrait-glyph" aria-hidden="true">' + char.glyph + '</span>';
+    }
     return '<img class="' + (className || 'avatar-portrait') + '" src="' + (char.avatar || char.portrait) + '" alt="' + (alt || char.name + ' 形象') + '"' + (char.avatarFilter ? ' style="filter:' + char.avatarFilter + '"' : '') + ' loading="eager">';
   }
 
@@ -174,6 +186,10 @@
     if (!el) return;
     if (!char) {
       el.innerHTML = '';
+      return;
+    }
+    if (!char.portrait) {
+      el.innerHTML = '<span class="stage-glyph-art" aria-hidden="true">' + char.glyph + '</span>';
       return;
     }
     el.innerHTML = '<img src="' + char.portrait + '" alt="" aria-hidden="true">';
@@ -408,6 +424,10 @@
   }
 
   function chooseMode(mode) {
+    if (mode === 'abyss') {
+      openAbyss();
+      return;
+    }
     if (mode !== 'normal' && mode !== 'ladder') return;
     App.mode = mode;
     App.pendingMode = mode;
@@ -439,6 +459,433 @@
     );
     overlay.addEventListener('click', function (event) {
       if (event.target === overlay) closeOverlay();
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 深渊模式                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function abyssTrophySvg() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 3h10v2h3v2.6c0 2.2-1.5 4-3.6 4.4A4.8 4.8 0 0 1 13 16.5V19h3v2H8v-2h3v-2.5a4.8 4.8 0 0 1-3.4-4.5C5.5 11.6 4 9.8 4 7.6V5h3V3zm0 4H6v.6c0 1.1.8 2 1.7 2.2C7.4 9 7.2 8 7.1 7H7zm10 0h-.1c-.1 1-.3 2-.6 2.8.9-.2 1.7-1.1 1.7-2.2V7h-1z"/></svg>';
+  }
+
+  function abyssTrophyMarkup(kind, count, label) {
+    return '<span class="abyss-trophy is-' + kind + '" title="' + label + '：每期累计 ' + (kind === 'red' ? 9 : kind === 'gold' ? 6 : 3) + ' 星获得">' +
+      abyssTrophySvg() + '<b>' + (count || 0) + '</b><small>' + label + '</small></span>';
+  }
+
+  function renderAbyssTrophies(trophies) {
+    const el = $('#abyss-trophies');
+    if (!el) return;
+    el.innerHTML =
+      abyssTrophyMarkup('red', trophies.red, '红') +
+      abyssTrophyMarkup('gold', trophies.gold, '金') +
+      abyssTrophyMarkup('silver', trophies.silver, '银');
+  }
+
+  function abyssPendingTrophyText(totalStars) {
+    const t = Abyss.trophiesForStars(totalStars);
+    const parts = [];
+    if (t.red) parts.push('红奖杯');
+    if (t.gold) parts.push('金奖杯');
+    if (t.silver) parts.push('银奖杯');
+    if (parts.length) return '本期结束时将发放：' + parts.join(' + ');
+    return '再获得 ' + Math.max(0, 3 - totalStars) + ' 星可获银奖杯';
+  }
+
+  function renderAbyssScreen() {
+    if (!App.abyssState) {
+      const ensure = Abyss.ensureCurrent(Date.now());
+      App.abyssState = ensure.state;
+      App.abyssPeriod = ensure.period;
+    }
+    const period = Abyss.periodInfo(Date.now());
+    App.abyssPeriod = period;
+    const state = App.abyssState;
+    const trophies = Abyss.getTrophies(state);
+    renderAbyssTrophies(trophies);
+    const periodLabel = $('#abyss-period-label');
+    if (periodLabel) periodLabel.textContent = '本期 · ' + period.label + ' · 每日 00:00 更新';
+    const countdown = $('#abyss-countdown-time');
+    if (countdown) countdown.textContent = Abyss.formatRemaining(period.remainingMs);
+
+    const boss = Abyss.getBoss();
+    const bossCard = $('#abyss-boss-card');
+    if (bossCard && boss) {
+      bossCard.innerHTML =
+        '<span class="abyss-boss-glyph">' + boss.glyph + '</span>' +
+        '<span class="abyss-boss-name">' + boss.name + '</span>' +
+        '<span class="abyss-boss-title">' + boss.title + ' · HP ' + boss.stats.hp + ' · 无混沌</span>' +
+        '<span class="abyss-boss-tags"><span>前 10 回合易伤 +' + Math.round(DATA.ABYSS.CORE_VULNERABILITY * 100) + '%</span><span>第 11 回合起暴走 +' + Math.round(DATA.ABYSS.ENRAGE_DAMAGE_BONUS * 100) + '%</span><span>星核稳固 ' + DATA.ABYSS.ROUND_DAMAGE_CAP + '/回合 · 吸收 ' + DATA.ABYSS.ACTION_DAMAGE_CAP + '/行动</span><span class="is-danger">噬能 · 0费 -' + Math.round(DATA.ABYSS.ZERO_COST_DAMAGE_REDUCTION * 100) + '%</span><span class="is-danger">噬击 · 不可格挡</span></span>' +
+        '<span class="abyss-boss-cta">查看渊主技能 →</span>';
+    }
+
+    const container = $('#abyss-characters');
+    if (container) {
+      const chars = period.limitedIds.map(function (id) { return DATA.getCharacter(id); }).filter(Boolean);
+      container.innerHTML = chars.map(function (char) {
+        const rec = Abyss.getRecord(state, char.id);
+        const stars = [1, 2, 3].map(function (n) {
+          return '<button class="abyss-star' + (rec.stars >= n ? ' is-earned' : '') + '" type="button" data-abyss-star="' + n + '" data-abyss-star-char="' + char.id + '" aria-label="查看' + char.name + '第 ' + n + ' 颗星条件" title="点击查看第 ' + n + ' 颗星条件">★</button>';
+        }).join('');
+        const bestText = rec.at
+          ? '最佳 ' + rec.stars + '/3 星 · 最高分 ' + Abyss.formatScore(rec.score) + ' · ' + rec.rounds + ' 回合'
+          : '尚未挑战 · 点击头像开始';
+        return '<div class="abyss-char-card" style="' + charStyle(char) + '">' +
+          '<button class="abyss-char-pick" type="button" data-abyss-char="' + char.id + '" aria-label="使用' + char.name + '挑战渊主">' +
+            '<span class="abyss-char-portrait"><img src="' + (char.avatar || char.portrait) + '" alt="' + char.name + ' 形象" loading="eager"></span>' +
+            '<span class="abyss-char-name">' + char.name + '</span>' +
+            '<span class="abyss-char-title">' + char.title + '</span>' +
+          '</button>' +
+          '<div class="abyss-stars" role="group" aria-label="' + char.name + '的星星">' + stars + '</div>' +
+          '<span class="abyss-char-best">' + bestText + '</span>' +
+        '</div>';
+      }).join('');
+    }
+    const total = Abyss.getStarsTotal(state);
+    const progress = $('#abyss-progress-line');
+    if (progress) {
+      progress.innerHTML = '本期累计 <b>' + total + '</b> / 9 星 · ' + abyssPendingTrophyText(total) +
+        ' <span class="abyss-progress-note">（3星银 / 6星金 / 9星红，可同时获得）</span>';
+    }
+  }
+
+  function updateAbyssCountdown() {
+    if (App.screen !== 'abyss') return;
+    const period = Abyss.periodInfo(Date.now());
+    if (!App.abyssPeriod || period.key !== App.abyssPeriod.key) {
+      syncAbyssPeriod(true);
+      return;
+    }
+    const el = $('#abyss-countdown-time');
+    if (el) el.textContent = Abyss.formatRemaining(period.remainingMs);
+    if (period.remainingMs <= 0) syncAbyssPeriod(true);
+  }
+
+  function startAbyssTimer() {
+    if (abyssTimer) {
+      clearInterval(abyssTimer);
+      abyssTimer = null;
+    }
+    updateAbyssCountdown();
+    abyssTimer = setInterval(updateAbyssCountdown, 1000);
+  }
+
+  function syncAbyssPeriod(showModal) {
+    const ensure = Abyss.ensureCurrent(Date.now());
+    App.abyssState = ensure.state;
+    App.abyssPeriod = ensure.period;
+    if (App.screen === 'abyss') renderAbyssScreen();
+    const settlement = ensure.settlement;
+    if (settlement && settlement.stars > 0) {
+      if (showModal) later(function () { showAbyssSettlementModal(settlement); }, 120);
+      else later(function () { showToast(Abyss.settlementText(settlement), settlement.trophyTotal > 0 ? 'success' : 'info'); }, 550);
+    }
+    return ensure;
+  }
+
+  function openAbyss() {
+    clearTimers();
+    closeOverlay();
+    const ensure = Abyss.ensureCurrent(Date.now());
+    App.abyssState = ensure.state;
+    App.abyssPeriod = ensure.period;
+    App.mode = 'abyss';
+    App.pendingMode = null;
+    App.routeMode = null;
+    App.battle = null;
+    goScreen('abyss');
+    renderAbyssScreen();
+    startAbyssTimer();
+    Sound.click();
+    if (ensure.settlement && ensure.settlement.stars > 0) {
+      later(function () { showAbyssSettlementModal(ensure.settlement); }, 380);
+    }
+  }
+
+  function showAbyssSettlementModal(settlement) {
+    if (!settlement) return;
+    const t = settlement.trophies || Abyss.emptyTrophies();
+    const awardHtml = [];
+    if (t.red) awardHtml.push(abyssTrophyMarkup('red', t.red, '红'));
+    if (t.gold) awardHtml.push(abyssTrophyMarkup('gold', t.gold, '金'));
+    if (t.silver) awardHtml.push(abyssTrophyMarkup('silver', t.silver, '银'));
+    Sound.tag();
+    showOverlay(
+      '<div class="modal-card abyss-settle-card">' +
+        '<p class="eyebrow">ABYSS SETTLEMENT</p>' +
+        '<h3>上期深渊结算</h3>' +
+        '<p class="abyss-settle-stars">上期累计获得 <b>' + settlement.stars + '</b> / 9 星</p>' +
+        '<div class="abyss-settle-trophies">' + (awardHtml.length ? awardHtml.join('') : '<span class="abyss-settle-none">未达到奖杯线（3 星）</span>') + '</div>' +
+        '<p class="abyss-settle-note">' + (awardHtml.length ? '奖杯已计入你的收藏；新一期深渊已开启，星数与限定角色重置。' : '新一期深渊已开启，星数与限定角色重置。') + '</p>' +
+        '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>知道了</span></button></div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+  }
+
+  function openAbyssBossInfo() {
+    const boss = Abyss.getBoss();
+    if (!boss) return;
+    Sound.click();
+    const passive = boss.passive || {};
+    const marks = (boss.marks || []).map(function (mark) {
+      return '<div class="abyss-info-block"><strong>专属印记 · ' + mark.name + '（最多 ' + mark.max + ' 层）</strong><p>' + mark.descHtml + '</p></div>';
+    }).join('');
+    const skills = (boss.skills || []).map(function (skill) {
+      const cd = skill.cd ? ' · 冷却 ' + skill.cd + ' 回合' : '';
+      return '<div class="abyss-boss-skill">' +
+        '<div class="abyss-boss-skill-head"><b>' + skill.name + '</b><span>' + (skill.brief || '') + cd + '</span></div>' +
+        '<p>' + skill.descHtml + '</p>' +
+      '</div>';
+    }).join('');
+    showOverlay(
+      '<div class="modal-card abyss-modal-card boss-info-card">' +
+        '<p class="eyebrow">BOSS DETAIL · ABYSS</p>' +
+        '<div class="abyss-boss-info-head">' +
+          '<span class="abyss-boss-glyph">' + boss.glyph + '</span>' +
+          '<div><h3>' + boss.name + '</h3><p>' + boss.title + ' · HP ' + boss.stats.hp + ' · 无混沌 · 不参与抽签</p></div>' +
+        '</div>' +
+        '<div class="abyss-info-block"><strong>核心被动 · ' + passive.name + '</strong><p>' + passive.descHtml + '</p></div>' +
+        marks +
+        '<div class="abyss-info-block"><strong>渊主技能</strong>' + skills + '</div>' +
+        '<div class="abyss-info-block"><strong>挑战提示</strong><p>前 10 回合渊核裸露，是主要输出窗口；第 11 回合起核心闭合、渊主暴走。渊主会用自己的方式消化你的攻势：<b>星核稳固</b>每回合最多承受 ' + DATA.ABYSS.ROUND_DAMAGE_CAP + ' 点伤害；<b>星核吸收</b>每次技能行动最多造成 ' + DATA.ABYSS.ACTION_DAMAGE_CAP + ' 点伤害；<b>噬能</b>使不消耗行动点的技能伤害降低 ' + Math.round(DATA.ABYSS.ZERO_COST_DAMAGE_REDUCTION * 100) + '%；<b>噬击</b>使渊主的攻击无法被格挡或反击。挑战没有次数限制，且没有回合上限；每打完 25 回合、双方都存活时会再次随机分配 25 格路线。结算只保留获得星星最多的一次成绩（同星数保留分数更高的一次）。</p></div>' +
+        '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>关闭</span></button></div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+  }
+
+  function openAbyssStarInfo(charId, starNumber) {
+    const char = DATA.getCharacter(charId);
+    if (!char) return;
+    const ensure = Abyss.ensureCurrent(Date.now());
+    App.abyssState = ensure.state;
+    const rec = Abyss.getRecord(ensure.state, charId);
+    const templates = Abyss.starConditions(DATA.ABYSS.SCORE_THRESHOLD, DATA.ABYSS.ROUND_LIMIT);
+    const rows = templates.map(function (item, index) {
+      const n = index + 1;
+      const earned = rec.conditions.length ? !!(rec.conditions[index] && rec.conditions[index].earned) : rec.stars >= n;
+      const text = rec.conditions.length && rec.conditions[index] && rec.conditions[index].text
+        ? rec.conditions[index].text
+        : item.desc;
+      const target = n === starNumber;
+      return '<div class="abyss-cond-row' + (earned ? ' is-earned' : '') + (target ? ' is-target' : '') + '">' +
+        '<span class="abyss-star' + (earned ? ' is-earned' : '') + '">★</span>' +
+        '<div><strong>第 ' + n + ' 颗星 · ' + item.title + '</strong><p>' + text + '</p></div>' +
+      '</div>';
+    }).join('');
+    const scoreRows = Abyss.scoreTable().map(function (stage) {
+      return '<tr><td>' + stage.label + '</td><td>' + stage.text + '</td></tr>';
+    }).join('');
+    Sound.click();
+    showOverlay(
+      '<div class="modal-card abyss-modal-card abyss-star-card">' +
+        '<p class="eyebrow">STAR CONDITIONS · 第 ' + starNumber + ' 颗星</p>' +
+        '<div class="abyss-star-modal-head">' +
+          '<span class="abyss-char-portrait"><img src="' + (char.avatar || char.portrait) + '" alt="' + char.name + ' 形象"></span>' +
+          '<div><strong>' + char.name + '</strong><small>' + char.title + ' · 当前最佳 ' + rec.stars + ' / 3 星' +
+            (rec.at ? ' · 最高分 ' + Abyss.formatScore(rec.score) + ' · ' + rec.rounds + ' 回合' : ' · 尚未挑战') + '</small></div>' +
+        '</div>' +
+        '<p class="abyss-star-desc">每达成一个条件获得 1 颗星，三个条件彼此独立。挑战无次数限制；多次挑战时只保留星数最多的一次成绩（同星数保留分数更高的一次）。</p>' +
+        '<div class="abyss-cond-list">' + rows + '</div>' +
+        '<table class="abyss-score-table"><thead><tr><th>计分阶段（按回合）</th><th>每点伤害得分</th></tr></thead><tbody>' + scoreRows + '</tbody></table>' +
+        '<p class="abyss-star-note">总分为各回合“你对渊主造成的伤害 × 该回合系数”之和，保留 1 位小数；击败渊主时结算。</p>' +
+        '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>知道了</span></button></div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+  }
+
+  function openAbyssRules() {
+    const conditions = Abyss.starConditions(DATA.ABYSS.SCORE_THRESHOLD, DATA.ABYSS.ROUND_LIMIT);
+    const scoreRows = Abyss.scoreTable().map(function (stage) {
+      return '<tr><td>' + stage.label + '</td><td>' + stage.text + '</td></tr>';
+    }).join('');
+    const condRows = conditions.map(function (item, index) {
+      return '<div class="abyss-cond-row"><span class="abyss-star">★</span><div><strong>第 ' + (index + 1) + ' 颗星 · ' + item.title + '</strong><p>' + item.desc + '</p></div></div>';
+    }).join('');
+    Sound.click();
+    showOverlay(
+      '<div class="modal-card abyss-modal-card abyss-rules-card">' +
+        '<p class="eyebrow">ABYSS RULES</p>' +
+        '<h3>深渊规则</h3>' +
+        '<ul class="abyss-rules-list">' +
+          '<li><b>每期 24 小时</b>：本地时间每日 00:00 更新一期；每期一位渊主 + 随机 3 名限定角色，只能用当期限定角色挑战。</li>' +
+          '<li><b>挑战方式</b>：无抽签、无选路线；进入战斗时自动随机生成双方前 25 格路线与每回合点数；每打完 25 回合且双方存活，会再次随机分配 25 格（本模式没有回合上限）。渊主无混沌，玩家只能获得有益混沌（每消耗 1 点行动点 +1，6 点触发一次）。</li>' +
+          '<li><b>渊主</b>：生命固定 400；前 10 回合【渊核裸露】，你对其造成的技能伤害 +' + Math.round(DATA.ABYSS.CORE_VULNERABILITY * 100) + '%；第 11 回合起核心闭合并【暴走】，造成的伤害 +' + Math.round(DATA.ABYSS.ENRAGE_DAMAGE_BONUS * 100) + '%。</li>' +
+          '<li><b>渊主特性</b>：<b>星核稳固</b>——每回合最多承受 ' + DATA.ABYSS.ROUND_DAMAGE_CAP + ' 点伤害；<b>星核吸收</b>——每次技能行动最多造成 ' + DATA.ABYSS.ACTION_DAMAGE_CAP + ' 点伤害；<b>噬能</b>——不消耗行动点（0 费）的技能伤害降低 ' + Math.round(DATA.ABYSS.ZERO_COST_DAMAGE_REDUCTION * 100) + '%；<b>噬击</b>——渊主攻击无法被格挡或反击。</li>' +
+          '<li><b>星星</b>：每个角色最多 3 颗星，三个条件彼此独立；挑战不限次数，只保留星数最多的一次成绩（同星数保留分数更高的一次）。</li>' +
+          '<li><b>奖杯</b>：每期结束时按本期累计星数发放——3 星银杯、6 星金杯、9 星红杯；可同时获得（9 星同时获得红、金、银奖杯）。奖杯累计保留。</li>' +
+          '<li><b>计分</b>：按每回合你对渊主造成的实际伤害 × 阶段系数求和，保留 1 位小数；25 回合后仍可继续挑战且没有回合上限，但系数降为 ×0.75。</li>' +
+        '</ul>' +
+        '<div class="abyss-cond-list">' + condRows + '</div>' +
+        '<table class="abyss-score-table"><thead><tr><th>阶段</th><th>系数</th></tr></thead><tbody>' + scoreRows + '</tbody></table>' +
+        '<p class="abyss-star-note">“25 回合内完成”要求击败渊主且用时不超过 25 回合；“达到 ' + DATA.ABYSS.SCORE_THRESHOLD + ' 分”只看总分。满星 = 击败 + 25 回合内 + 总分达标。</p>' +
+        '<div class="modal-actions"><button class="primary-button" data-close-overlay type="button"><span>知道了</span></button></div>' +
+      '</div>',
+      'modal-backdrop'
+    );
+  }
+
+  function startAbyssBattle(charId) {
+    const char = DATA.getCharacter(charId);
+    if (!char) return;
+    clearTimers();
+    closeOverlay();
+    const ensure = Abyss.ensureCurrent(Date.now());
+    App.abyssState = ensure.state;
+    App.abyssPeriod = ensure.period;
+    const boss = Abyss.getBoss();
+    if (!boss) return;
+    const period = ensure.period;
+    App.mode = 'abyss';
+    App.pendingMode = null;
+    App.routeMode = null;
+    App.playerChar = char;
+    App.enemyChar = boss;
+    App.routes = null;
+    App.playerDie = 0;
+    App.enemyDie = 0;
+    App.tag = null;
+    App.battle = Core.createBattle({
+      mode: 'abyss',
+      playerChar: char,
+      enemyChar: boss,
+      rng: Math.random,
+      periodKey: period.key
+    });
+    App.battle.abyssMode = true;
+    App.battle.abyssCharId = charId;
+    App.battle.abyssPeriodKey = period.key;
+    App.battle.abyssRecorded = false;
+    App.battle.abyssRecord = null;
+    App.battle.abyssEvaluation = null;
+    App.battle.ladderMode = false;
+    App.battle.ladderAwarded = false;
+    App.tag = App.battle.tag;
+    App.inputLocked = true;
+    App.botScheduled = false;
+    App.ladderAwarded = false;
+    App.ladderResult = null;
+    goScreen('battle');
+    setupBattleScreen();
+    playBattleIntro();
+  }
+
+  function showAbyssResult(battle) {
+    const result = battle.result;
+    if (!result) return;
+    const charId = battle.abyssCharId || (battle.player && battle.player.id);
+    const char = DATA.getCharacter(charId) || battle.player.char;
+    let evaluation = battle.abyssEvaluation;
+    let recordInfo = battle.abyssRecord;
+    if (!battle.abyssRecorded) {
+      evaluation = Abyss.evaluateRun({
+        winner: result.winner,
+        rounds: result.rounds,
+        damageByRound: battle.damageByRound
+      }, { threshold: DATA.ABYSS.SCORE_THRESHOLD, roundLimit: DATA.ABYSS.ROUND_LIMIT });
+      recordInfo = Abyss.recordRun(charId, evaluation, Date.now());
+      battle.abyssRecorded = true;
+      battle.abyssEvaluation = evaluation;
+      battle.abyssRecord = recordInfo;
+      App.abyssState = recordInfo.state;
+      App.abyssPeriod = recordInfo.period;
+    }
+    const record = recordInfo.record;
+    const improved = recordInfo.improved;
+    const isWin = result.winner === 'player';
+    const isDraw = result.winner === 'draw';
+    const title = isWin ? '挑战成功' : isDraw ? '挑战结束' : '挑战失败';
+    const kicker = isWin ? 'ABYSS CLEARED' : isDraw ? 'ABYSS ENDED' : 'ABYSS FAILED';
+    const reason = result.reason === 'surrender'
+      ? '你选择中止本次挑战，成绩按当前进度结算。'
+      : isWin
+        ? '渊主的核心归于沉寂，本次深渊挑战完成。'
+        : isDraw
+          ? '本局未能分出胜负，成绩按当前进度结算。'
+          : '你倒在了渊主面前，本次挑战失败。';
+    const resultClass = isWin ? 'is-win' : isDraw ? 'is-draw' : 'is-lose';
+    const conditionTitles = {};
+    Abyss.starConditions(DATA.ABYSS.SCORE_THRESHOLD, DATA.ABYSS.ROUND_LIMIT).forEach(function (c) { conditionTitles[c.id] = c.title; });
+    const conditionHtml = evaluation.conditions.map(function (c) {
+      return '<div class="abyss-cond-row' + (c.earned ? ' is-earned' : '') + '">' +
+        '<span class="abyss-star' + (c.earned ? ' is-earned' : '') + '">★</span>' +
+        '<div><strong>' + (conditionTitles[c.id] || c.id) + (c.earned ? ' · 已达成' : ' · 未达成') + '</strong><p>' + c.text + '</p></div>' +
+      '</div>';
+    }).join('');
+    const starline = evaluation.conditions.map(function (c) {
+      return '<span class="abyss-star' + (c.earned ? ' is-earned' : '') + '">★</span>';
+    }).join('');
+    const total = Abyss.getStarsTotal(recordInfo.state);
+    const pending = Abyss.trophiesForStars(total);
+    const pendingParts = [];
+    if (pending.red) pendingParts.push('红奖杯');
+    if (pending.gold) pendingParts.push('金奖杯');
+    if (pending.silver) pendingParts.push('银奖杯');
+    const pendingText = pendingParts.length
+      ? '本期结束时将发放：' + pendingParts.join(' + ')
+      : '本期尚未达到奖杯线（再获得 ' + Math.max(0, 3 - total) + ' 星可获银奖杯）';
+    const bestText = '该角色最佳：<b>' + record.stars + ' / 3 星</b> · 最高分 ' + Abyss.formatScore(record.score) + ' · 用时 ' + record.rounds + ' 回合' +
+      (improved ? ' · <em>已刷新最佳成绩</em>' : ' · <em>保留此前更佳成绩</em>');
+    clearTimers();
+    updateBattleUI();
+    App.inputLocked = true;
+    const overlay = showOverlay(
+      '<div class="result-panel abyss-result ' + resultClass + '">' +
+        '<div class="result-petals" aria-hidden="true"></div>' +
+        '<p class="eyebrow">' + kicker + ' · 第 ' + result.rounds + ' 回合</p>' +
+        '<h2 class="result-title">' + title + '</h2>' +
+        '<p class="result-reason">' + reason + '</p>' +
+        '<div class="abyss-result-boss">' +
+          '<span class="abyss-boss-glyph">' + DATA.ABYSS_BOSS.glyph + '</span>' +
+          '<div><strong>' + DATA.ABYSS_BOSS.name + '</strong><small>' + DATA.ABYSS_BOSS.title + ' · HP 400 · 前10回合易伤 / 第11回合暴走</small></div>' +
+        '</div>' +
+        '<div class="abyss-result-starline" aria-label="本次获得 ' + evaluation.stars + ' 颗星">' + starline + '</div>' +
+        '<div class="abyss-result-conditions">' + conditionHtml + '</div>' +
+        '<div class="result-stats abyss-result-stats">' +
+          '<div><span>本局伤害</span><strong>' + battle.stats.playerDamage + '</strong></div>' +
+          '<div><span>本局得分</span><strong>' + Abyss.formatScore(evaluation.score) + '</strong></div>' +
+          '<div><span>用时回合</span><strong>' + result.rounds + '</strong></div>' +
+          '<div><span>混沌涌动</span><strong>' + battle.stats.chaosEffects + ' 次</strong></div>' +
+        '</div>' +
+        '<div class="abyss-result-best">' + bestText + '</div>' +
+        '<div class="abyss-result-progress">本期限定挑战累计 <b>' + total + ' / 9 星</b> · ' + pendingText + '<br>奖杯在每期结束时发放；3星银 / 6星金 / 9星红，可同时获得。</div>' +
+        '<div class="result-mode-row"><span class="result-mode-chip">深渊试炼 · 无签运 · 仅有益混沌</span></div>' +
+        '<div class="result-actions has-abyss">' +
+          '<button class="primary-button" id="result-again" type="button"><span>再次挑战</span><small>同角色 · 新随机路线</small></button>' +
+          '<button class="ghost-button result-home" id="result-abyss-back" type="button">返回深渊</button>' +
+          '<button class="ghost-button result-home" id="result-home" type="button">返回主页</button>' +
+        '</div>' +
+        '<p class="result-footnote">挑战不限次数 · 保留星数最多的一次成绩 · 无回合上限（每25回合重随机） · 奖杯每期结束发放</p>' +
+      '</div>',
+      'result-backdrop'
+    );
+    if (isWin) createResultPetals(overlay);
+    if (isWin) Sound.win();
+    else if (isDraw) Sound.draw();
+    else Sound.lose();
+    if (recordInfo && recordInfo.settlement && recordInfo.settlement.stars > 0) {
+      later(function () {
+        showToast(Abyss.settlementText(recordInfo.settlement), recordInfo.settlement.trophyTotal > 0 ? 'success' : 'info');
+      }, 700);
+    }
+    $('#result-again', overlay).addEventListener('click', function () {
+      App.battle = null;
+      closeOverlay();
+      startAbyssBattle(charId);
+    });
+    $('#result-abyss-back', overlay).addEventListener('click', function () {
+      App.battle = null;
+      closeOverlay();
+      openAbyss();
+    });
+    $('#result-home', overlay).addEventListener('click', function () {
+      App.battle = null;
+      closeOverlay();
+      goHome();
     });
   }
 
@@ -1003,6 +1450,16 @@
     const battle = App.battle;
     if (!battle) return;
     const screen = $('#screen-battle');
+    const isAbyssBattle = !!battle.abyssMode;
+    screen.classList.toggle('is-abyss', isAbyssBattle);
+    const roundTotal = $('#battle-round-total');
+    if (roundTotal) roundTotal.textContent = isAbyssBattle ? '/ ∞' : '/ ' + (battle.maxRounds || 25);
+    const enemySideTag = $('#battle-enemy-side-tag');
+    if (enemySideTag) enemySideTag.textContent = isAbyssBattle ? '渊主' : '人机';
+    const playerChaosMax = $('#player-chaos-max');
+    const enemyChaosMax = $('#enemy-chaos-max');
+    if (playerChaosMax) playerChaosMax.textContent = '/ ' + Core.getChaosThreshold(battle);
+    if (enemyChaosMax) enemyChaosMax.textContent = '/ ' + Core.getChaosThreshold(battle);
     screen.style.setProperty('--player-accent', battle.player.color);
     screen.style.setProperty('--player-accent-soft', battle.player.char.colorSoft);
     screen.style.setProperty('--enemy-accent', battle.enemy.color);
@@ -1027,9 +1484,12 @@
       const isLadderBattle = !!(battle && battle.ladderMode);
       const ladderProfile = isLadderBattle ? Ladder.loadProfile() : null;
       const penalty = !!(ladderProfile && ladderProfile.penaltyPending);
-      modeBadge.textContent = isLadderBattle ? (penalty ? '天梯·惩罚' : '天梯') : '普通';
+      modeBadge.textContent = isAbyssBattle ? '深渊' : (isLadderBattle ? (penalty ? '天梯·惩罚' : '天梯') : '普通');
+      modeBadge.classList.toggle('is-abyss', isAbyssBattle);
       modeBadge.classList.toggle('is-ladder', isLadderBattle);
-      if (isLadderBattle) {
+      if (isAbyssBattle) {
+        modeBadge.title = '深渊试炼 · 无签运 · 仅有益混沌 · 不参与天梯';
+      } else if (isLadderBattle) {
         modeBadge.title = '天梯赛 · ' + Ladder.rankLabel(ladderProfile) +
           (penalty ? ' · 本场为逃避惩罚场次：不计星' : '');
       } else {
@@ -1064,6 +1524,7 @@
 
   function playBattleIntro() {
     const battle = App.battle;
+    const isAbyssBattle = !!battle.abyssMode;
     const overlay = showOverlay(
       '<div class="duel-intro">' +
         '<div class="intro-fighter intro-player" style="' + charStyle(battle.player.char) + '">' +
@@ -1072,20 +1533,30 @@
           '<strong>' + battle.player.name + '</strong>' +
           '<small>' + battle.player.char.title + '</small>' +
         '</div>' +
-        '<div class="intro-center"><span class="intro-vs">VS</span><p>第 1 / 25 回合</p><em>签途对弈</em></div>' +
+        '<div class="intro-center"><span class="intro-vs">VS</span><p>' + (isAbyssBattle ? '无回合限制 · 每 25 回合重随机' : '第 1 / 25 回合') + '</p><em>' + (isAbyssBattle ? '深渊试炼' : '签途对弈') + '</em></div>' +
         '<div class="intro-fighter intro-enemy" style="' + charStyle(battle.enemy.char) + '">' +
           '<div class="intro-orbit">' + portraitImg(battle.enemy.char, 'intro-portrait') + '<span class="intro-glyph">' + battle.enemy.glyph + '</span></div>' +
-          '<span class="intro-label">人机</span>' +
+          '<span class="intro-label">' + (isAbyssBattle ? '渊主' : '人机') + '</span>' +
           '<strong>' + battle.enemy.name + '</strong>' +
           '<small>' + battle.enemy.char.title + '</small>' +
         '</div>' +
-        '<p class="intro-caption">六道签华 · 一局定签途</p>' +
+        '<p class="intro-caption">' + (isAbyssBattle ? '深渊 · 三星试炼' : '六道签华 · 一局定签途') + '</p>' +
       '</div>',
       'duel-intro-backdrop'
     );
     overlay.classList.add('is-intro');
     Sound.round();
     later(function () {
+      if (isAbyssBattle) {
+        if (!App.battle || App.battle !== battle) return;
+        closeOverlay();
+        Core.startNextRound(battle);
+        updateBattleUI();
+        animateRoundEnter();
+        App.inputLocked = false;
+        later(handleTurnState, 700);
+        return;
+      }
       showTagReveal();
     }, 980);
   }
@@ -1142,10 +1613,13 @@
     const enemyPoints = Core.getPointInfo(battle, 'enemy');
     $('#player-action-points').textContent = round ? playerPoints.total : '?';
     $('#enemy-action-points').textContent = round ? enemyPoints.total : '?';
+    const isAbyssBattle = !!battle.abyssMode;
     if (round) {
       $('#player-points-note').textContent = '本回合点数';
-      $('#player-points-note').title = '第 ' + round.number + ' 格初始 ' + round.playerInitial +
-        ' 点，结算签运与混沌后为 ' + round.playerPoints + ' 点；本回合用不完即作废。';
+      $('#player-points-note').title = isAbyssBattle
+        ? '第 ' + round.number + ' 回合初始 ' + round.playerInitial + ' 点（深渊自动随机路线）；本回合用不完即作废。'
+        : '第 ' + round.number + ' 格初始 ' + round.playerInitial +
+          ' 点，结算签运与混沌后为 ' + round.playerPoints + ' 点；本回合用不完即作废。';
       $('#enemy-points-note').textContent = '本回合点数 · 隐藏';
     } else {
       $('#player-points-note').textContent = '本回合可用';
@@ -1177,7 +1651,7 @@
       prompt.textContent = '轮到你行动';
       battlePrompt.classList.add('is-player');
     } else if (battle.phase === 'enemy') {
-      prompt.textContent = '人机正在行动…';
+      prompt.textContent = isAbyssBattle ? '渊主正在行动…' : '人机正在行动…';
       battlePrompt.classList.add('is-enemy');
     } else {
       prompt.textContent = '准备中…';
@@ -1194,7 +1668,7 @@
     updateMarkChips();
     updateChaosUI();
     updateDuelStage();
-    renderPlayerRoute();
+    if (!isAbyssBattle) renderPlayerRoute();
     renderSkillBar();
     updateBattleLog();
     updateTurnOrder();
@@ -1202,7 +1676,9 @@
 
     $('#end-turn-button').disabled = battle.phase !== 'player' || App.inputLocked;
     $('#surrender-button').disabled = battle.phase === 'finished';
-    $('#player-route-cells').classList.toggle('is-locked', battle.phase === 'enemy' || battle.phase === 'finished');
+    if (!isAbyssBattle) {
+      $('#player-route-cells').classList.toggle('is-locked', battle.phase === 'enemy' || battle.phase === 'finished');
+    }
   }
 
   function updateHp(side) {
@@ -1318,11 +1794,11 @@
   function updateChaosUI() {
     const battle = App.battle;
     if (!battle) return;
-    const threshold = Core.CHAOS_THRESHOLD || 12;
-    const currentRound = battle.round ? battle.round.number : 1;
+    const threshold = Core.getChaosThreshold(battle);
+    const isAbyssBattle = !!battle.abyssMode;
     [['player', battle.player], ['enemy', battle.enemy]].forEach(function (entry) {
       const side = entry[0];
-      const value = battle.chaos[side] || 0;
+      const value = (isAbyssBattle && side === 'enemy') ? 0 : (battle.chaos[side] || 0);
       const effects = Core.getActiveEffects(battle, side);
       const shield = Core.getShield(battle, side);
       const badge = $('#' + side + '-chaos-badge');
@@ -1334,7 +1810,9 @@
       if (fill) fill.style.width = clampPercent(value / threshold) + '%';
       if (badge) {
         badge.classList.toggle('is-charged', value >= threshold * 0.75);
-        badge.title = '混沌 ' + value + ' / ' + threshold + ' · 点击查看当前效果';
+        if (isAbyssBattle && side === 'enemy') badge.title = '渊主不受混沌影响';
+        else if (isAbyssBattle) badge.title = '深渊混沌 ' + value + ' / ' + threshold + ' · 仅有益效果 · 点击查看';
+        else badge.title = '混沌 ' + value + ' / ' + threshold + ' · 点击查看当前效果';
       }
       if (shieldEl) {
         shieldEl.hidden = shield <= 0;
@@ -1362,10 +1840,12 @@
   function openChaosPanel(side) {
     const battle = App.battle;
     if (!battle) return;
+    if (battle.abyssMode && side === 'enemy') return;
     const fighter = side === 'player' ? battle.player : battle.enemy;
     const effects = Core.getActiveEffects(battle, side);
     const shield = Core.getShield(battle, side);
-    const threshold = Core.CHAOS_THRESHOLD || 12;
+    const threshold = Core.getChaosThreshold(battle);
+    const isAbyssBattle = !!battle.abyssMode;
     const currentRound = battle.round ? battle.round.number : 1;
     const list = effects.length
       ? effects.map(function (effect) {
@@ -1382,10 +1862,12 @@
       : '';
     showOverlay(
       '<div class="modal-card chaos-detail-card">' +
-        '<p class="eyebrow">CHAOS · ' + (side === 'player' ? 'YOU' : 'OPPONENT') + '</p>' +
-        '<h3>' + fighter.name + ' · 混沌</h3>' +
+        '<p class="eyebrow">CHAOS · ' + (side === 'player' ? 'YOU' : 'OPPONENT') + (isAbyssBattle ? ' · ABYSS' : '') + '</p>' +
+        '<h3>' + fighter.name + ' · 混沌' + (isAbyssBattle ? '（深渊）' : '') + '</h3>' +
         '<div class="chaos-detail-head"><b>' + (battle.chaos[side] || 0) + '</b><span>/ ' + threshold + '</span>' +
-          '<small>每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个只作用于自己的效果</small></div>' +
+          '<small>' + (isAbyssBattle
+            ? '（深渊：每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个<b>有益</b>混沌效果）'
+            : '每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个只作用于自己的效果') + '</small></div>' +
         shieldHtml +
         '<div class="chaos-detail-list">' + list + '</div>' +
         '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
@@ -1404,6 +1886,7 @@
     if (passive.type === 'mindState') {
       return !!fighter.flags.mindActive || Core.getMark(fighter, 'sword') >= 6;
     }
+    if (passive.type === 'abyssBoss') return true;
     return true;
   }
 
@@ -1435,7 +1918,7 @@
 
   function renderPlayerRoute() {
     const battle = App.battle;
-    if (!battle) return;
+    if (!battle || battle.abyssMode) return;
     const route = battle.player.route;
     const tag = battle.tag;
     const current = battle.roundIndex;
@@ -1662,9 +2145,10 @@
       return;
     }
     const round = battle.round;
-    const firstText = round.first === 'player' ? '你先手' : '人机先手';
-    let playerState = battle.acted.player ? '你已结束行动' : (battle.phase === 'player' ? '你行动中' : '你待行动');
-    let enemyState = battle.acted.enemy ? '人机已结束行动' : (battle.phase === 'enemy' ? '人机行动中' : '人机待行动');
+    const foe = battle.abyssMode ? '渊主' : '人机';
+    const firstText = round.first === 'player' ? '你先手' : foe + '先手';
+    const playerState = battle.acted.player ? '你已结束行动' : (battle.phase === 'player' ? '你行动中' : '你待行动');
+    const enemyState = battle.acted.enemy ? foe + '已结束行动' : (battle.phase === 'enemy' ? foe + '行动中' : foe + '待行动');
     $('#turn-order-text').textContent = firstText + ' · ' + playerState + ' / ' + enemyState;
   }
 
@@ -1673,10 +2157,11 @@
     if (!battle) return;
     const hint = $('#battle-hint-text');
     if (!hint) return;
+    const isAbyssBattle = !!battle.abyssMode;
     if (battle.phase === 'finished') {
       hint.textContent = '对局结束。';
     } else if (battle.phase === 'enemy') {
-      hint.textContent = '人机正在根据当前点数规划招式组合。';
+      hint.textContent = isAbyssBattle ? '渊主正在根据当前点数规划招式组合。' : '人机正在根据当前点数规划招式组合。';
     } else if (battle.phase === 'player') {
       if (battle.player.char.id === 'yeshunguang') {
         if (battle.player.flags.mindActive) {
@@ -1693,9 +2178,12 @@
       }
       const usable = Core.getAvailableSkills(battle, 'player');
       const chaos = battle.chaos.player || 0;
-      const threshold = Core.CHAOS_THRESHOLD || 12;
+      const threshold = Core.getChaosThreshold(battle);
       if (!usable.length) {
         hint.textContent = '没有可发动的招式（可能是点数不足、冷却中或印记不足）；请点击「结束回合」。';
+      } else if (isAbyssBattle) {
+        hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效）；混沌 ' + chaos + ' / ' + threshold +
+          '（每消耗 1 点 +1；仅有益效果）；无回合限制，每 25 回合重随机路线；10 回合内击破渊主更易达成高分。';
       } else {
         hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效，不保留）；混沌 ' + chaos + ' / ' + threshold +
           '（每消耗 1 点 +1）；技能冷却与印记条件可在技能栏查看。';
@@ -2218,6 +2706,10 @@
   function showResult() {
     const battle = App.battle;
     if (!battle || !battle.result) return;
+    if (battle.abyssMode) {
+      showAbyssResult(battle);
+      return;
+    }
     clearTimers();
     updateBattleUI();
     App.inputLocked = true;
@@ -2321,7 +2813,9 @@
         '<span class="modal-seal">降</span>' +
         '<p class="eyebrow">SURRENDER</p>' +
         '<h3>确认投降？</h3>' +
-        '<p>投降后本局将直接判负，当前对局进度不会保留。</p>' +
+        '<p>' + (battle.abyssMode
+          ? '投降后本局将按失败结算；已造成的伤害仍会计入本局得分，挑战记录按当前成绩保留。'
+          : '投降后本局将直接判负，当前对局进度不会保留。') + '</p>' +
         '<div class="modal-actions">' +
           '<button class="ghost-button" id="surrender-cancel" type="button">取消</button>' +
           '<button class="danger-button" id="surrender-confirm" type="button">确认投降</button>' +
@@ -2358,6 +2852,7 @@
       saveVersion: 1,
       exportedAt: new Date().toISOString(),
       ladder: Ladder.loadProfile(),
+      abyss: Abyss.loadState(),
       settings: { soundOn: !!App.soundOn }
     };
   }
@@ -2381,7 +2876,11 @@
     if (!rawLadder || typeof rawLadder.tier !== 'number' || typeof rawLadder.stars !== 'number') {
       throw new Error('存档中没有可用的天梯数据');
     }
-    return { payload: payload, profile: Ladder.normalize(rawLadder) };
+    return {
+      payload: payload,
+      profile: Ladder.normalize(rawLadder),
+      abyss: payload.abyss ? Abyss.normalizeState(payload.abyss) : null
+    };
   }
 
   function downloadSaveFile() {
@@ -2437,18 +2936,26 @@
     decoded.profile.updatedAt = Date.now();
     Ladder.saveProfile(decoded.profile);
     App.ladderProfile = decoded.profile;
+    if (decoded.abyss) {
+      const savedAbyss = Abyss.saveState(decoded.abyss);
+      App.abyssState = savedAbyss;
+      App.abyssPeriod = Abyss.periodInfo(Date.now());
+    }
     if (decoded.payload.settings && typeof decoded.payload.settings.soundOn === 'boolean') {
       App.soundOn = decoded.payload.settings.soundOn;
       updateSoundButtons();
     }
     closeOverlay();
-    showToast('存档已导入：' + Ladder.rankLabel(decoded.profile), 'success');
+    showToast('存档已导入：' + Ladder.rankLabel(decoded.profile) + (decoded.abyss ? ' · 深渊奖杯与星数已恢复' : ''), 'success');
     return true;
   }
 
   function openSaveManager() {
     const profile = Ladder.loadProfile();
     App.ladderProfile = profile;
+    const abyssState = Abyss.loadState();
+    const abyssTrophies = Abyss.getTrophies(abyssState);
+    const abyssStars = Abyss.getStarsTotal(abyssState);
     const code = encodeSavePayload(savePayload());
     const overlay = showOverlay(
       '<div class="modal-card save-card">' +
@@ -2459,7 +2966,12 @@
           '<div><span>当前天梯数据</span><strong>' + Ladder.rankLabel(profile) + '</strong>' +
             '<small>胜 ' + profile.wins + ' · 负 ' + profile.losses + ' · 平 ' + profile.draws + ' · 连胜 ' + profile.streak + '</small></div>' +
         '</div>' +
-        '<p class="save-desc">导出当前设备的天梯段位、星级、连胜与设置，在新设备粘贴存档码或导入存档文件即可继承。</p>' +
+        '<div class="save-current">' +
+          '<span class="save-current-seal">渊</span>' +
+          '<div><span>当前深渊收藏</span><strong>红杯 ' + abyssTrophies.red + ' · 金杯 ' + abyssTrophies.gold + ' · 银杯 ' + abyssTrophies.silver + '</strong>' +
+            '<small>本期累计 ' + abyssStars + ' / 9 星 · 奖杯每期结束时发放</small></div>' +
+        '</div>' +
+        '<p class="save-desc">导出当前设备的天梯段位/星级/连胜、深渊奖杯与本期星数、设置；在新设备粘贴存档码或导入存档文件即可继承。</p>' +
         '<label class="save-label" for="save-code">存档码</label>' +
         '<textarea id="save-code" class="save-code" spellcheck="false" aria-label="存档码">' + code + '</textarea>' +
         '<div class="save-action-row">' +
@@ -2468,7 +2980,7 @@
           '<button class="primary-button save-import" id="save-import" type="button"><span>导入此存档码</span></button>' +
         '</div>' +
         '<label class="save-file-label">从文件导入<input id="save-file" type="file" accept=".json,.txt,application/json,text/plain"></label>' +
-        '<p class="save-warning">导入会覆盖当前设备的天梯进度；请确认存档码来自你自己的设备。</p>' +
+        '<p class="save-warning">导入会覆盖当前设备的天梯进度与深渊收藏；请确认存档码来自你自己的设备。</p>' +
         '<div class="modal-actions"><button class="ghost-button" data-close-overlay type="button">关闭</button></div>' +
       '</div>',
       'modal-backdrop'
@@ -2503,12 +3015,13 @@
         '<p class="eyebrow">HOW TO PLAY</p>' +
         '<h3>六道签华 · 玩法速览</h3>' +
         '<div class="guide-scroll">' +
-          '<div class="guide-step"><b>01</b><div><strong>模式与选角</strong><p>战斗分为不计段位的普通对战和累计星数的天梯赛。你和人机各选一名角色；六名角色的属性只有生命值（数值各不相同），各自拥有核心被动、普通技能、强化技能、终结技与专属印记。</p></div></div>' +
+          '<div class="guide-step"><b>01</b><div><strong>模式与选角</strong><p>战斗分为不计段位的普通对战、累计星数的天梯赛，以及每 24 小时更新的深渊试炼。普通/天梯由你和人机各选一名角色；六名角色的属性只有生命值（数值各不相同），各自拥有核心被动、普通技能、强化技能、终结技与专属印记。</p></div></div>' +
           '<div class="guide-step"><b>02</b><div><strong>掷骰入局</strong><p>六条路线各有 25 个隐藏点数。掷出 1–6 点，对应踏上第 1–6 条路线；双方路线随即展示 5 秒。</p></div></div>' +
           '<div class="guide-step"><b>03</b><div><strong>开局抽签</strong><p>大吉、吉、平、凶、大凶，效果只对你生效并持续整局。签运会改变每格点数、你造成的伤害，以及混沌增益/减益的出现概率。</p></div></div>' +
           '<div class="guide-step"><b>04</b><div><strong>回合对决</strong><p>每回合比较双方当前格子的初始点数，点数大者先手。本回合获得的行动点只在本回合有效，不会保留到下一回合；技能按类型消耗点数与印记，终结技有冷却，单回合最多行动 8 次。</p></div></div>' +
           '<div class="guide-step"><b>05</b><div><strong>混沌涌动</strong><p>每消耗 1 点行动点，自己获得 1 点混沌值。混沌值达到 12 时，随机获得一个只作用于自己的增益或减益，然后重新积累。双方都有这套机制；点击战斗 HUD 中的「混沌」可查看当前效果。</p></div></div>' +
           '<div class="guide-step"><b>06</b><div><strong>胜负</strong><p>将对手生命降至 0 即获胜；生命归零或投降则失败；走完 25 回合双方存活为平局。天梯赛会按胜负与连胜结算段位星数。</p></div></div>' +
+          '<div class="guide-step"><b>07</b><div><strong>深渊试炼</strong><p>每 24 小时一期，每期一位渊主（生命固定 400）与随机 3 名限定角色；没有签运与路线选择，进入战斗时自动随机生成路线与点数。渊主无混沌，玩家只能获得有益混沌（每消耗 1 点行动点 +1，6 点触发一次）。渊主有星核稳固（每回合承伤上限）、星核吸收（每次行动承伤上限）、噬能（0费技能减伤）、噬击（攻击不可格挡）等特性。每名限定的 3 颗星条件：击败渊主、25 回合内完成、总分达到 ' + DATA.ABYSS.SCORE_THRESHOLD + ' 分；挑战不限次数、本模式没有回合上限（每 25 回合双方存活则重随机 25 格），只保留星数最多的一次成绩。计分按回合伤害 × 阶段系数（1-5 回合 ×5、6-10 ×3、11-15 ×1.5、16-25 ×1、25 回合后 ×0.75）。每期结束按本期累计星数发放奖杯：3 星银杯、6 星金杯、9 星红杯，可同时获得。</p></div></div>' +
           '<div class="guide-tags"><span class="sign-chip sign-gold">大吉 · 每格+2 / 伤害+30% / 混沌增益+30%（相对）</span><span class="sign-chip sign-jade">吉 · 伤害+15% / 混沌增益+10%（相对）</span><span class="sign-chip sign-ink">平 · 无加成</span><span class="sign-chip sign-amber">凶 · 受伤+10% / 混沌减益+5%（相对）</span><span class="sign-chip sign-crimson">大凶 · 受伤+30% / 混沌减益+10%（相对）</span></div>' +
           '<p class="guide-note">混沌达到 12 点触发；所有带小数的数值一律向个位进一（向上取整）。详细规则与角色数值请查看游戏目录旁的「规则」文件夹。</p>' +
         '</div>' +
@@ -2542,6 +3055,7 @@
         else if (action === 'open-guide') openGuide();
         else if (action === 'open-save') openSaveManager();
         else if (action === 'open-ladder-rules') openLadderRules();
+        else if (action === 'open-abyss-rules') openAbyssRules();
         else if (action === 'back-modes') openModeSelect();
         else if (action === 'back-select') {
           if (App.rolling) return;
@@ -2557,6 +3071,25 @@
       }
       const closeEl = event.target.closest('[data-close-overlay]');
       if (closeEl) closeOverlay();
+    });
+
+    const abyssBossCard = $('#abyss-boss-card');
+    if (abyssBossCard) abyssBossCard.addEventListener('click', openAbyssBossInfo);
+    // 深渊：点击星星查看条件；点击头像直接开始挑战。
+    document.addEventListener('click', function (event) {
+      if (App.screen !== 'abyss') return;
+      const star = event.target.closest('[data-abyss-star]');
+      if (star) {
+        event.preventDefault();
+        event.stopPropagation();
+        openAbyssStarInfo(star.getAttribute('data-abyss-star-char'), Number(star.getAttribute('data-abyss-star')));
+        return;
+      }
+      const pick = event.target.closest('[data-abyss-char]');
+      if (pick) {
+        event.preventDefault();
+        startAbyssBattle(pick.getAttribute('data-abyss-char'));
+      }
     });
 
     $('#confirm-character').addEventListener('click', confirmCharacter);
@@ -2692,11 +3225,19 @@
     } else {
       App.ladderProfile = loadedLadder;
     }
+    const abyssInit = Abyss.ensureCurrent(Date.now());
+    App.abyssState = abyssInit.state;
+    App.abyssPeriod = abyssInit.period;
     goScreen('home');
     if (hadAbandonedRoute) {
       later(function () {
         showToast('检测到上次在路线界面直接退出：已记入逃避惩罚，下一场天梯不计星。', 'warn');
       }, 500);
+    }
+    if (abyssInit.settlement && abyssInit.settlement.stars > 0) {
+      later(function () {
+        showToast(Abyss.settlementText(abyssInit.settlement), abyssInit.settlement.trophyTotal > 0 ? 'success' : 'info');
+      }, hadAbandonedRoute ? 1500 : 600);
     }
   }
 

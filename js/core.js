@@ -11,6 +11,7 @@
   const DEFAULT_MAX_ROUNDS = ROUTE_LENGTH;
   const MIN_ACTION_COST = 1;
   const CHAOS_THRESHOLD = DATA.CHAOS_THRESHOLD || 12;
+  const ABYSS = DATA.ABYSS || { BOSS_HP: 400, ROUND_LIMIT: 25, SCORE_THRESHOLD: 1200, ROUND_BLOCK: 25, CHAOS_THRESHOLD: 6 };
   const UNLIMITED_MARK_MAX = 999;
 
   const hasMathRandom = typeof Math !== 'undefined' && typeof Math.random === 'function';
@@ -76,6 +77,15 @@
     return routes;
   }
 
+  /** 深渊：进入战斗时自动生成整条路线（每格 1-12 点，独立随机）。 */
+  function generateAbyssRoute(rng, length) {
+    const random = rng || defaultRng;
+    const len = Math.max(1, Math.round(length || ABYSS.ROUND_BLOCK || 25));
+    const route = [];
+    for (let i = 0; i < len; i += 1) route.push(randomInt(random, 1, 12));
+    return route;
+  }
+
   function rollDice(rng) {
     return randomInt(rng || defaultRng, 1, DATA.ROUTE_COUNT);
   }
@@ -114,6 +124,7 @@
       const def = getMarkDef(DATA.CHARACTERS[i], markId);
       if (def) return def;
     }
+    if (DATA.ABYSS_BOSS) return getMarkDef(DATA.ABYSS_BOSS, markId);
     return null;
   }
 
@@ -182,13 +193,27 @@
   function createBattle(config) {
     const options = config || {};
     const rng = options.rng || defaultRng;
-    const playerRoute = options.playerRoute || generateRoutes(rng)[0];
-    const enemyRoute = options.enemyRoute || generateRoutes(rng)[0];
-    if (!Array.isArray(playerRoute) || playerRoute.length < ROUTE_LENGTH) {
-      throw new Error('玩家路线数据不完整');
-    }
-    if (!Array.isArray(enemyRoute) || enemyRoute.length < ROUTE_LENGTH) {
-      throw new Error('对手路线数据不完整');
+    const isAbyss = options.mode === 'abyss';
+    const abyssBlock = ABYSS.ROUND_BLOCK || 25;
+    // 深渊没有回合上限（每 25 回合双方存活则重随机 25 格）；普通/天梯仍为 25 回合。
+    const maxRounds = isAbyss ? Infinity : (options.maxRounds || DEFAULT_MAX_ROUNDS);
+    let playerRoute = options.playerRoute;
+    let enemyRoute = options.enemyRoute;
+    if (isAbyss) {
+      // 深渊：没有选路线；进入战斗时自动随机生成第一组 25 格路线。
+      if (!Array.isArray(playerRoute) || playerRoute.length < abyssBlock) playerRoute = generateAbyssRoute(rng, abyssBlock);
+      else playerRoute = playerRoute.slice(0, abyssBlock);
+      if (!Array.isArray(enemyRoute) || enemyRoute.length < abyssBlock) enemyRoute = generateAbyssRoute(rng, abyssBlock);
+      else enemyRoute = enemyRoute.slice(0, abyssBlock);
+    } else {
+      playerRoute = playerRoute || generateRoutes(rng)[0];
+      enemyRoute = enemyRoute || generateRoutes(rng)[0];
+      if (!Array.isArray(playerRoute) || playerRoute.length < ROUTE_LENGTH) {
+        throw new Error('玩家路线数据不完整');
+      }
+      if (!Array.isArray(enemyRoute) || enemyRoute.length < ROUTE_LENGTH) {
+        throw new Error('对手路线数据不完整');
+      }
     }
     const playerChar = options.playerChar ||
       DATA.getCharacter(options.playerCharId) ||
@@ -196,13 +221,33 @@
     const enemyChar = options.enemyChar ||
       DATA.getCharacter(options.enemyCharId) ||
       DATA.CHARACTERS[1];
-    let tag = options.tag || DATA.getTag(options.tagId);
-    if (!tag) tag = drawTag(rng);
-    const maxRounds = options.maxRounds || DEFAULT_MAX_ROUNDS;
+    let tag;
+    if (isAbyss) {
+      // 深渊没有抽签：使用中性签运，不产生任何签运加成。
+      tag = neutralTag();
+    } else {
+      tag = options.tag || DATA.getTag(options.tagId);
+      if (!tag) tag = drawTag(rng);
+    }
 
     const state = {
       rng: rng,
       tag: tag,
+      mode: isAbyss ? 'abyss' : 'normal',
+      chaosThreshold: isAbyss ? ABYSS.CHAOS_THRESHOLD : CHAOS_THRESHOLD,
+      chaosOnlyBuff: isAbyss,
+      damageByRound: isAbyss ? {} : null,
+      abyss: isAbyss ? {
+        bossId: enemyChar.id,
+        playerId: playerChar.id,
+        scoreThreshold: ABYSS.SCORE_THRESHOLD || 1200,
+        roundLimit: ABYSS.ROUND_LIMIT || 25,
+        roundBlock: abyssBlock,
+        blocks: 1,
+        periodKey: options.periodKey || null,
+        enraged: false
+      } : null,
+      unlimitedRounds: isAbyss,
       maxRounds: maxRounds,
       player: makeFighter('player', playerChar, playerRoute),
       enemy: makeFighter('enemy', enemyChar, enemyRoute),
@@ -245,8 +290,23 @@
       }
     };
 
-    pushLog(state, '签运已落定：' + tag.name + ' · ' + stripHtml(tag.effectHtml), 'tag');
-    pushLog(state, playerChar.name + ' 对阵 ' + enemyChar.name + '，二十五格签途开始。', 'system');
+    if (isAbyss) {
+      // 渊核裸露：前10回合受到的技能伤害 +250%（通过 dmgTaken 效果实现）。
+      addEffect(state, 'enemy', {
+        id: 'abyss_core',
+        kind: 'debuff',
+        name: '渊核裸露',
+        glyph: '核',
+        descHtml: '前 <span class="num">10</span> 回合核心裸露：受到的技能伤害提高 <span class="num">' + Math.round((ABYSS.CORE_VULNERABILITY != null ? ABYSS.CORE_VULNERABILITY : 1.2) * 100) + '%</span>；第 11 回合起核心闭合并暴走。',
+        effect: { type: 'stat', stat: 'dmgTaken', value: (ABYSS.CORE_VULNERABILITY != null ? ABYSS.CORE_VULNERABILITY : 1.2), duration: 10 }
+      });
+      pushLog(state, '深渊挑战开始：' + playerChar.name + ' 对阵 ' + enemyChar.name + '。', 'system');
+      pushLog(state, '渊主生命 ' + enemyChar.stats.hp + '；前 10 回合【渊核裸露】（技能伤害 +' + Math.round((ABYSS.CORE_VULNERABILITY != null ? ABYSS.CORE_VULNERABILITY : 1.2) * 100) + '%），第 11 回合起核心闭合并【暴走】。', 'abyss');
+      pushLog(state, '深渊没有签运；玩家只能获得有益混沌（每消耗 1 点 +1，达到 ' + ABYSS.CHAOS_THRESHOLD + ' 触发），渊主不受混沌影响。', 'abyss');
+    } else {
+      pushLog(state, '签运已落定：' + tag.name + ' · ' + stripHtml(tag.effectHtml), 'tag');
+      pushLog(state, playerChar.name + ' 对阵 ' + enemyChar.name + '，二十五格签途开始。', 'system');
+    }
     return state;
   }
 
@@ -390,7 +450,12 @@
     return lost;
   }
 
+  function getChaosThreshold(state) {
+    return (state && typeof state.chaosThreshold === 'number') ? state.chaosThreshold : CHAOS_THRESHOLD;
+  }
+
   function getChaosBuffChance(state, side) {
+    if (state && state.mode === 'abyss') return 1;
     if (side !== 'player' || !state.tag) return 0.5;
     const buff = state.tag.chaosBuffBonus || 0;
     const debuff = state.tag.chaosDebuffBonus || 0;
@@ -508,8 +573,13 @@
   }
 
   function rollChaosEffect(state, side) {
-    const buffChance = getChaosBuffChance(state, side);
-    const kind = state.rng() < buffChance ? 'buff' : 'debuff';
+    let kind;
+    if (state && state.mode === 'abyss') {
+      kind = 'buff'; // 深渊：玩家只会获得有益混沌效果
+    } else {
+      const buffChance = getChaosBuffChance(state, side);
+      kind = state.rng() < buffChance ? 'buff' : 'debuff';
+    }
     const pool = DATA.CHAOS_EFFECTS.filter(function (effect) { return effect.kind === kind; });
     const def = pool[Math.min(pool.length - 1, Math.floor(state.rng() * pool.length))];
     return applyChaosEffect(state, side, def);
@@ -517,12 +587,14 @@
 
   function gainChaos(state, side, amount) {
     if (!state || amount <= 0) return [];
+    if (state.mode === 'abyss' && side !== 'player') return []; // BOSS 不获得混沌
+    const threshold = getChaosThreshold(state);
     state.chaos[side] = (state.chaos[side] || 0) + amount;
     const triggered = [];
     let guard = 0;
-    while (state.chaos[side] >= CHAOS_THRESHOLD && guard < 10) {
+    while (state.chaos[side] >= threshold && guard < 10) {
       guard += 1;
-      state.chaos[side] -= CHAOS_THRESHOLD;
+      state.chaos[side] -= threshold;
       triggered.push(rollChaosEffect(state, side));
     }
     return triggered;
@@ -856,6 +928,8 @@
     const target = targetSide === 'player' ? state.player : state.enemy;
     if (!target || target.hp <= 0) return null;
     if (!isMindCharacter(target) || !target.flags.mindActive) return null;
+    // 不可格挡的攻击（unblockable）：不弹格挡确认、格挡与反击失效。
+    if (skill.unblockable) return null;
     const layers = getMark(target, 'qingming');
     if (layers < 1) return null;
     return {
@@ -892,6 +966,22 @@
     }
 
     let amount = amountIn;
+    // 深渊“噬能”：不消耗行动点的技能，渊主会吞噬其能量，伤害降低。
+    if (state.mode === 'abyss' && attackerSide === 'player' && target === state.enemy && opts.zeroCost) {
+      const zc = ABYSS.ZERO_COST_DAMAGE_REDUCTION != null ? ABYSS.ZERO_COST_DAMAGE_REDUCTION : 0;
+      if (zc > 0) amount = ceilInt(amount * Math.max(0, 1 - zc));
+    }
+    // 深渊“星核稳固”：每回合最多承受 ROUND_DAMAGE_CAP 点玩家伤害；超出部分被吸收。
+    // 先结算0费/其他减伤，再按每回合上限截断。
+    // 在伤害入口统一限制，技能/自动终结技/长按自动伤害/反击均覆盖，且只影响对渊主的伤害。
+    if (state.mode === 'abyss' && attackerSide === 'player' && target.side === 'enemy' && state.damageByRound) {
+      const roundCap = ABYSS.ROUND_DAMAGE_CAP != null ? ABYSS.ROUND_DAMAGE_CAP : 0;
+      if (roundCap > 0) {
+        const capRound = state.round ? state.round.number : 1;
+        const alreadyDealt = state.damageByRound[capRound] || 0;
+        amount = Math.max(0, Math.min(amount, roundCap - alreadyDealt));
+      }
+    }
     let mindBlockUsed = false;
     const canMindBlock = !!opts.blockable && isMindCharacter(target) &&
       target.flags.mindActive && getMark(target, 'qingming') >= 1;
@@ -948,13 +1038,22 @@
       }
       target.hp = Math.max(0, target.hp - amount);
       out.damage = amount;
-      if (attackerSide === 'player') state.stats.playerDamage += amount;
-      else state.stats.enemyDamage += amount;
+      if (attackerSide === 'player') {
+        state.stats.playerDamage += amount;
+        // 深渊计分：按回合累计玩家对渊主造成的实际伤害。
+        if (state.mode === 'abyss' && target.side === 'enemy' && state.damageByRound) {
+          const dmgRound = state.round ? state.round.number : 1;
+          state.damageByRound[dmgRound] = (state.damageByRound[dmgRound] || 0) + amount;
+        }
+      } else {
+        state.stats.enemyDamage += amount;
+      }
       applyOnTakingDamage(state, target);
       if (target.hp <= 0) {
         out.killed = true;
-      } else {
-        // 受到伤害时增加 1 点混沌值（每个伤害事件 +1）
+      } else if (state.mode !== 'abyss') {
+        // 普通/天梯：受到伤害时增加 1 点混沌值（每个伤害事件 +1）。
+        // 深渊：混沌只来自“每消耗 1 点行动点 +1”，受伤不获得。
         gainChaos(state, target.side, 1);
       }
     }
@@ -1082,7 +1181,7 @@
   function startNextRound(state) {
     if (state.phase === 'finished') return null;
     const nextIndex = state.roundIndex + 1;
-    if (nextIndex >= state.maxRounds) {
+    if (!state.unlimitedRounds && nextIndex >= state.maxRounds) {
       finishBattle(state, 'draw', 'rounds');
       return null;
     }
@@ -1090,6 +1189,35 @@
     state.roundIndex = nextIndex;
     state.round = { index: nextIndex, number: nextIndex + 1 };
     cleanupEffects(state);
+
+    // 深渊无回合上限：每 25 回合一组。
+    // 为保证第25回合的“下回合点数预测”等效果可见，在当前组第25回合（25/50/...）开始时
+    // 预先准备下一组 25 格；真正进入第26/51/...回合时再启用并记录日志。
+    let abyssRerollStarted = false;
+    if (state.mode === 'abyss' && state.abyss) {
+      const blockSize = state.abyss.roundBlock || (ABYSS.ROUND_BLOCK || 25);
+      const roundNo = nextIndex + 1;
+      const appendNextBlock = function () {
+        const need = state.player.route.length + blockSize;
+        while (state.player.route.length < need) {
+          state.player.route = state.player.route.concat(generateAbyssRoute(state.rng, blockSize));
+          state.enemy.route = state.enemy.route.concat(generateAbyssRoute(state.rng, blockSize));
+        }
+      };
+      // 进入新一组：第26、51、76...回合；上一组第25回合时已预生成（缺失时补齐）。
+      if (roundNo > 1 && (roundNo - 1) % blockSize === 0) {
+        const need = nextIndex + blockSize;
+        while (state.player.route.length < need) appendNextBlock();
+        state.abyss.blocks = Math.max(state.abyss.blocks || 1, Math.floor(nextIndex / blockSize) + 1);
+        abyssRerollStarted = true;
+      }
+      // 当前组第25回合（25/50/75...）：预先准备下一组，供本回合预测与下一回合使用。
+      if (roundNo % blockSize === 0) {
+        const need = roundNo + blockSize;
+        while (state.player.route.length < need) appendNextBlock();
+        state.abyss.blocks = Math.max(state.abyss.blocks || 1, (roundNo / blockSize) + 1);
+      }
+    }
 
     const playerInitial = state.player.route[nextIndex];
     const enemyInitial = state.enemy.route[nextIndex];
@@ -1146,6 +1274,20 @@
     state.turn = first;
     state.phase = first;
 
+    // 深渊：第 11 回合起渊核闭合，不再易伤，并进入暴走（造成伤害 +50%）。
+    if (state.mode === 'abyss' && state.round.number === 11 && state.abyss && !state.abyss.enraged) {
+      state.abyss.enraged = true;
+      addEffect(state, 'enemy', {
+        id: 'abyss_enrage',
+        kind: 'buff',
+        name: '核心暴走',
+        glyph: '暴',
+        descHtml: '核心闭合后进入暴走：造成的伤害提高 <span class="num">' + Math.round((ABYSS.ENRAGE_DAMAGE_BONUS != null ? ABYSS.ENRAGE_DAMAGE_BONUS : 0.5) * 100) + '%</span>，持续到战斗结束。',
+        effect: { type: 'stat', stat: 'skillDmg', value: (ABYSS.ENRAGE_DAMAGE_BONUS != null ? ABYSS.ENRAGE_DAMAGE_BONUS : 0.5), duration: 999 }
+      });
+      pushLog(state, '【核心闭合】渊主不再易伤，并进入【暴走】：造成的伤害提高 ' + Math.round((ABYSS.ENRAGE_DAMAGE_BONUS != null ? ABYSS.ENRAGE_DAMAGE_BONUS : 0.5) * 100) + '%！', 'debuff');
+    }
+
     // 回合切换时保留挽昼的终结技·改状态（避免被混沌/回合结束流程覆盖）
     if (state.altUltPending) {
       if (state.altUltPending.player) state.player.flags.altUlt = true;
@@ -1162,6 +1304,13 @@
     );
     if (tie) {
       pushLog(state, '双方初始点数相同，掷硬币决定先手：' + (first === 'player' ? '你' : '对手') + '先手。', 'system');
+    }
+    if (abyssRerollStarted) {
+      pushLog(
+        state,
+        '第 ' + state.round.number + ' 回合起：上一轮 25 格走尽，双方重新随机分配 25 格路线。',
+        'abyss'
+      );
     }
 
     resolveForcedSkips(state);
@@ -1197,7 +1346,7 @@
     // 明心境持续回合：从进入当回合算起，最多 6 回合；归零时结束并可能自动终结技。
     tickMindRoundEnd(state);
     if (state.phase === 'finished') return { type: 'finished', result: state.result };
-    if (state.roundIndex + 1 >= state.maxRounds) {
+    if (!state.unlimitedRounds && state.roundIndex + 1 >= state.maxRounds) {
       finishBattle(state, 'draw', 'rounds');
       return { type: 'finished', result: state.result };
     }
@@ -1240,13 +1389,15 @@
       playerHp: state.player.hp,
       enemyHp: state.enemy.hp,
       playerMaxHp: state.player.maxHp,
-      enemyMaxHp: state.enemy.maxHp
+      enemyMaxHp: state.enemy.maxHp,
+      mode: state.mode || 'normal'
     };
+    const isAbyss = state.mode === 'abyss';
     const resultLog = winner === 'draw'
-      ? '二十五格走尽，双方均存活，本局平局。'
+      ? (isAbyss ? '深渊试炼结束，双方均存活。' : '二十五格走尽，双方均存活，本局平局。')
       : winner === 'player'
-        ? '对手倒下，你赢下了这场六道签局！'
-        : '你已倒下，本局告负。';
+        ? (isAbyss ? '渊主倒下，深渊试炼通过！' : '对手倒下，你赢下了这场六道签局！')
+        : (isAbyss ? '你已倒下，深渊试炼失败。' : '你已倒下，本局告负。');
     pushLog(state, resultLog, 'result');
     return state.result;
   }
@@ -1724,10 +1875,15 @@
       if (effectDmgTaken) multiplier *= Math.max(0, 1 + effectDmgTaken);
     }
 
-    const totalDamage = noDamage ? 0 : ceilInt(totalBase * multiplier);
+    let totalDamage = noDamage ? 0 : ceilInt(totalBase * multiplier);
+    // 深渊“星核吸收”：每次技能行动最多造成 ACTION_DAMAGE_CAP 点伤害；超出部分被吸收。
+    if (!noDamage && state.mode === 'abyss' && side === 'player' && target.side === 'enemy') {
+      const actionCap = ABYSS.ACTION_DAMAGE_CAP != null ? ABYSS.ACTION_DAMAGE_CAP : 0;
+      if (actionCap > 0) totalDamage = Math.min(totalDamage, actionCap);
+    }
     const damageResult = noDamage
       ? { damage: 0, absorbed: 0, protectedKind: null }
-      : applyDamage(state, side, target, totalDamage, { blockable: true });
+      : applyDamage(state, side, target, totalDamage, { blockable: !skill.unblockable, zeroCost: skill.cost === 0 });
     const actualDamage = damageResult.damage;
     const shieldAbsorbed = damageResult.absorbed;
 
@@ -2339,6 +2495,7 @@
     ceilInt: ceilInt,
     drawTag: drawTag,
     generateRoutes: generateRoutes,
+    generateAbyssRoute: generateAbyssRoute,
     rollDice: rollDice,
     effectiveCellPoints: effectiveCellPoints,
     createBattle: createBattle,
@@ -2357,6 +2514,7 @@
     effectRemainingText: effectRemainingText,
     getShield: getShield,
     getChaosBuffChance: getChaosBuffChance,
+    getChaosThreshold: getChaosThreshold,
     applyChaosEffect: applyChaosEffect,
     getMark: getMark,
     findMarkDef: findMarkDef,
