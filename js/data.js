@@ -63,13 +63,18 @@
     LIMITED_COUNT: 3,
     ROUTE_LATE_BIAS: 0.9,
     EXPOSE_ROUNDS: 10,
-    CORE_VULNERABILITY: 1.36,
+    CORE_VULNERABILITY: 1.5,
     ENRAGE_DAMAGE_BONUS: 0.5,
-    ROUND_DAMAGE_CAP: 90,
+    ROUND_DAMAGE_CAP: 110,
     ACTION_DAMAGE_CAP: 24,
-    ZERO_COST_DAMAGE_REDUCTION: 0.55,
+    ZERO_COST_DAMAGE_REDUCTION: 0.6,
     HIGH_COST_BONUS_THRESHOLD: 8,
     HIGH_COST_DAMAGE_BONUS: 0.2,
+    // 绝境高分段计分压缩（仅最终得分，不影响基础计分公式）：
+    // 原始分 ≤1500 原样；1500~2000 区间按 50% 计入；>2000 部分按 80% 计入。
+    SCORE_COMPRESSION: { firstCap: 1500, midCap: 2000, midFactor: 0.6, highFactor: 0.57 },
+    // 绝境专属：击败渊主后最终得分额外 +200（先算高分段压缩，再加击败奖励）。
+    DEFEAT_BONUS: 200,
     SCORE_TIERS: [
       { key: 'gray', label: '未达标', min: -Infinity, max: 1199.999 },
       { key: 'silver', label: '银色', min: 1200, max: 1500 },
@@ -958,7 +963,7 @@
     passive: {
       type: 'abyssBoss',
       name: '渊核裸露',
-      descHtml: '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">120%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">62</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">55%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>渊主不会获得混沌值，也不会受到任何混沌效果影响。',
+      descHtml: '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">120%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">62</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">60%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>渊主不会获得混沌值，也不会受到任何混沌效果影响。',
       short: '前10回合易伤 · 第11回合起暴走 · 星核稳固62/回合 · 星核吸收24/行动 · 噬能克0费 · 攻击不可格挡'
     },
     marks: [
@@ -1019,8 +1024,24 @@
   ABYSS_HARD_BOSS.stats.hp = 1000;
   ABYSS_HARD_BOSS.title = '绝境渊主';
   ABYSS_HARD_BOSS.difficulty = '1000 生命 · 50 回合上限';
-  ABYSS_HARD_BOSS.passive.descHtml = '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">136%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">90</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">55%</span>（在星核吸收之后结算）。<br><b>重击破绽</b>：消耗 <span class="num">8</span> 点及以上行动点的技能，本次伤害提高 <span class="num">20%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>绝境中渊主生命固定 <span class="num">1000</span>，50 回合内未分出胜负则按当前得分结算；渊主不会获得混沌值，也不会受到任何混沌效果影响。';
-  ABYSS_HARD_BOSS.passive.short = '绝境：HP1000 · 前10回合易伤+136% · 第11回合起暴走 · 星核稳固90/行动24 · 噬能 · 重击破绽 · 噬击';
+  ABYSS_HARD_BOSS.passive.descHtml = '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">150%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">110</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">55%</span>（在星核吸收之后结算）。<br><b>重击破绽</b>：消耗 <span class="num">8</span> 点及以上行动点的技能，本次伤害提高 <span class="num">20%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>绝境中渊主生命固定 <span class="num">1000</span>，50 回合内未分出胜负则按当前得分结算；渊主不会获得混沌值，也不会受到任何混沌效果影响。';
+  ABYSS_HARD_BOSS.passive.short = '绝境：HP1000 · 前10回合易伤+150% · 第11回合起暴走 · 星核稳固110/行动24 · 噬能 · 重击破绽 · 噬击';
+  // 绝境专属技能数值：蚀星爪 10 / 暗潮噬 14 / 万渊归寂 20（普通深渊仍为 8 / 12 / 18）。
+  ABYSS_HARD_BOSS.skills.forEach(function (sk) {
+    if (sk.id === 'abyss_claw') {
+      sk.damage = 10;
+      sk.brief = '3 点 · 10 伤害 · 星蚀 +1';
+      sk.descHtml = '向前方挥出蚀星之爪。消耗 <span class="num">3</span> 点，造成 <span class="num">10</span> 点伤害，并在目标身上留下 <span class="num">1</span> 层【星蚀】。';
+    } else if (sk.id === 'abyss_tide') {
+      sk.damage = 14;
+      sk.brief = '5 点 · 14 伤害 · 引爆星蚀（每层+2）';
+      sk.descHtml = '引暗潮吞噬目标。消耗 <span class="num">5</span> 点，造成 <span class="num">14</span> 点伤害，消耗目标全部【星蚀】，每层额外造成 <span class="num">2</span> 点伤害。';
+    } else if (sk.id === 'abyss_ruin') {
+      sk.damage = 20;
+      sk.brief = '9 点 · 20 伤害 · 引爆星蚀（每层+3）· 冷却2';
+      sk.descHtml = '深渊之门洞开，万籁归于寂灭。消耗 <span class="num">9</span> 点，造成 <span class="num">20</span> 点伤害，消耗目标全部【星蚀】，每层额外造成 <span class="num">3</span> 点伤害；冷却 <span class="num">2</span> 回合（从下回合算起）。';
+    }
+  });
 
   const SKILL_TYPE_LABEL = {
     normal: '普通技能',
@@ -1041,7 +1062,7 @@
   }
 
   return {
-    VERSION: '2.3.8',
+    VERSION: '2.3.10',
     ROUTE_COUNT: ROUTE_COUNT,
     ROUTE_LENGTH: ROUTE_LENGTH,
     CHAOS_THRESHOLD: CHAOS_THRESHOLD,

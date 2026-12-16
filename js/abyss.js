@@ -143,6 +143,37 @@
     return Math.round(total * 10) / 10;
   }
 
+  /**
+   * 绝境高分段计分压缩（仅最终得分；不改基础计分与普通深渊）：
+   * 原始分 ≤1500 原样；1500~2000 部分按 midFactor 计入；超过 2000 部分按 highFactor 计入。
+   */
+  function compressHardScore(raw) {
+    const value = Number(raw) || 0;
+    const cfg = (DATA.ABYSS_HARD && DATA.ABYSS_HARD.SCORE_COMPRESSION) || { firstCap: 1500, midCap: 2000, midFactor: 0.5, highFactor: 0.8 };
+    const first = cfg.firstCap != null ? cfg.firstCap : 1500;
+    const mid = cfg.midCap != null ? cfg.midCap : 2000;
+    const midFactor = cfg.midFactor != null ? cfg.midFactor : 0.5;
+    const highFactor = cfg.highFactor != null ? cfg.highFactor : 0.8;
+    let out;
+    if (value <= first) out = value;
+    else if (value <= mid) out = first + (value - first) * midFactor;
+    else out = first + (mid - first) * midFactor + (value - mid) * highFactor;
+    return Math.round(out * 10) / 10;
+  }
+
+  /** 绝境击败奖励：仅击败渊主（玩家获胜）时 +200；先压缩再加奖励。 */
+  function hardDefeatBonus(defeated) {
+    if (!defeated) return 0;
+    const bonus = DATA.ABYSS_HARD && DATA.ABYSS_HARD.DEFEAT_BONUS;
+    return Math.max(0, Number(bonus != null ? bonus : 200) || 0);
+  }
+
+  /** 绝境最终得分 = 基础计分（伤害×阶段系数）经高分段压缩，击败渊主再 +200。 */
+  function computeHardScore(damageByRound, rounds, defeated) {
+    const compressed = compressHardScore(computeScore(damageByRound, rounds));
+    return Math.round((compressed + hardDefeatBonus(defeated)) * 10) / 10;
+  }
+
   function scoreTable() {
     return (ABYSS.SCORE_STAGES || []).map(function (stage) {
       return {
@@ -565,6 +596,9 @@
     stageMultiplier: stageMultiplier,
     scoreForRound: scoreForRound,
     computeScore: computeScore,
+    compressHardScore: compressHardScore,
+    computeHardScore: computeHardScore,
+    hardDefeatBonus: hardDefeatBonus,
     scoreTable: scoreTable,
     starConditions: starConditions,
     evaluateRun: evaluateRun,

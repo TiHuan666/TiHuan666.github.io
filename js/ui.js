@@ -779,7 +779,7 @@
       '<div class="modal-card abyss-hard-select-card">' +
         '<p class="eyebrow">ABYSS · DESPERATE</p>' +
         '<h3>绝境 · 选择角色</h3>' +
-        '<p class="abyss-hard-intro">挑战绝境的当期渊主：<b>渊主 HP 固定 1000</b>，<b>50 回合上限</b>；无签运、自动随机路线；双混沌：<b>有益混沌</b>（消耗点数 +1，6 点得有益效果）、<b>有害混沌</b>（被攻击 +1，6 点得有害效果），两者分开计算；流程与深渊普通模式一致。绝境没有星星与奖杯，<b>只按本局分数结算</b>。</p>' +
+        '<p class="abyss-hard-intro">挑战绝境的当期渊主：<b>渊主 HP 固定 1000</b>，<b>50 回合上限</b>；无签运、自动随机路线；双混沌：<b>有益混沌</b>（消耗点数 +1，6 点得有益效果）、<b>有害混沌</b>（被攻击 +1，6 点得有害效果），两者分开计算；流程与深渊普通模式一致。绝境没有星星与奖杯，<b>只按本局分数结算</b>；高分段采用压缩计分（原始分 ≤1500 原样，1500~2000 按 60%，超过 2000 部分按 57%）；<b>击败渊主额外 +200 分</b>（先压缩再加奖励）；渊主 HP 1000、技能 10/14/20、星核稳固 110/回合、噬能 0 费 -60%、前 10 回合易伤 +150%。</p>' +
         '<div class="abyss-hard-boss-line"><span class="abyss-boss-glyph">' + boss.glyph + '</span><div><strong>' + boss.name + ' · ' + boss.title + '</strong><small>前 10 回合易伤 +' + Math.round(DATA.ABYSS_HARD.CORE_VULNERABILITY * 100) + '% · 第 11 回合起暴走 +' + Math.round(DATA.ABYSS_HARD.ENRAGE_DAMAGE_BONUS * 100) + '% · 星核稳固 ' + DATA.ABYSS_HARD.ROUND_DAMAGE_CAP + '/回合 · 吸收 ' + DATA.ABYSS_HARD.ACTION_DAMAGE_CAP + '/行动 · 噬能 · 重击破绽 · 噬击</small></div></div>' +
         '<div class="abyss-hard-char-grid">' + chars.map(function (char) {
           return '<button class="abyss-hard-char" type="button" data-hard-char="' + char.id + '" style="' + charStyle(char) + '" aria-label="使用' + char.name + '进入绝境">' +
@@ -864,7 +864,11 @@
     if (!result) return;
     const charId = battle.abyssCharId || (battle.player && battle.player.id);
     const char = DATA.getCharacter(charId) || battle.player.char;
-    const score = Abyss.computeScore(battle.damageByRound, result.rounds);
+    const rawScore = Abyss.computeScore(battle.damageByRound, result.rounds);
+    const defeated = result.winner === 'player';
+    const compressedScore = Abyss.compressHardScore(rawScore);
+    const defeatBonus = Abyss.hardDefeatBonus(defeated);
+    const score = Abyss.computeHardScore(battle.damageByRound, result.rounds, defeated);
     const tier = Abyss.hardScoreTier(score);
     // 记录当期绝境最高分（只保留 1 个、不分角色；不写星星/奖杯/角色最佳）。
     let hardBestRecord = battle.hardBestRecord || null;
@@ -875,7 +879,7 @@
       battle.hardRecorded = true;
       battle.hardBestRecord = hardBestRecord;
     }
-    const isWin = result.winner === 'player';
+    const isWin = defeated;
     const isDraw = result.winner === 'draw';
     const title = isWin ? '绝境突破' : isDraw ? '绝境结束' : '绝境止步';
     const kicker = isWin ? 'DESPERATE CLEARED' : isDraw ? 'DESPERATE ENDED' : 'DESPERATE FAILED';
@@ -884,7 +888,7 @@
       : result.reason === 'rounds'
         ? '50 回合上限已到，双方均存活，按当前得分结算。'
         : isWin
-          ? '渊主在绝境中倒下，本局分数已结算。'
+          ? '渊主在绝境中倒下，本局分数已结算（含击败奖励 +' + defeatBonus + '）。'
           : '你倒在了绝境渊主面前，本局分数已结算。';
     const resultClass = isWin ? 'is-win' : isDraw ? 'is-draw' : 'is-lose';
     clearTimers();
@@ -908,8 +912,8 @@
           '<div><span>混沌触发</span><strong>' + battle.stats.chaosEffects + ' 次</strong></div>' +
           '<div><span>使用角色</span><strong>' + char.name + '</strong></div>' +
         '</div>' +
-        '<div class="abyss-hard-note">绝境没有星星与奖杯，只按本局分数结算；不改变普通深渊的星数、最佳成绩与奖杯。50 回合内未击败渊主也按当前得分结算。</div>' +
-        '<div class="result-mode-row"><span class="result-mode-chip">绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 仅计分数</span></div>' +
+        '<div class="abyss-hard-note">绝境没有星星与奖杯，只按本局分数结算；不改变普通深渊的星数、最佳成绩与奖杯。50 回合内未击败渊主也按当前得分结算。<br>本局原始分 <b>' + Abyss.formatScore(rawScore) + '</b>；高分段压缩后为 <b>' + Abyss.formatScore(compressedScore) + '</b>；' + (defeated ? '击败渊主额外 <b>+' + defeatBonus + '</b>；' : '未击败渊主无额外奖励；') + '最终得分 <b>' + Abyss.formatScore(score) + '</b>。压缩规则：≤1500 原样，1500~2000 按 60%，超过 2000 部分按 57%。</div>' +
+        '<div class="result-mode-row"><span class="result-mode-chip">绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 击败渊主 +200 · 仅计分数</span></div>' +
         '<div class="result-actions has-abyss">' +
           '<button class="primary-button" id="result-hard-again" type="button"><span>再次挑战</span><small>同角色 · 新随机路线</small></button>' +
           '<button class="ghost-button result-home" id="result-hard-select" type="button">更换角色</button>' +
@@ -1712,7 +1716,7 @@
       modeBadge.classList.toggle('is-hard', isHardBattleBadge);
       modeBadge.classList.toggle('is-ladder', isLadderBattle);
       if (isHardBattleBadge) {
-        modeBadge.title = '绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 双混沌 · 仅计分数 · 无星无杯';
+        modeBadge.title = '绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 击败渊主 +200 · 双混沌 · 仅计分数 · 无星无杯';
       } else if (isAbyssBattle) {
         modeBadge.title = '深渊试炼 · 无签运 · 仅有益混沌 · 不参与天梯';
       } else if (isLadderBattle) {
@@ -1913,7 +1917,10 @@
       const scoreRounds = battle.phase === 'finished' && battle.result
         ? battle.result.rounds
         : (battle.round ? battle.round.number : 0);
-      const liveScore = Abyss.computeScore(battle.damageByRound || {}, scoreRounds);
+      const liveDefeated = hardBattle && battle.winner === 'player';
+      const liveScore = hardBattle
+        ? Abyss.computeHardScore(battle.damageByRound || {}, scoreRounds, liveDefeated)
+        : Abyss.computeScore(battle.damageByRound || {}, scoreRounds);
       const liveScoreEl = $('#abyss-live-score');
       if (liveScoreEl) liveScoreEl.textContent = Abyss.formatScore(liveScore);
       const scoreLabel = $('#abyss-score-label');
@@ -1927,7 +1934,7 @@
         if (scoreCard) scoreCard.classList.add('hard-tier-' + tier.key);
         if (scoreLabel) scoreLabel.textContent = '绝境得分';
         if (scoreTarget) scoreTarget.textContent = tier.label;
-        if (scoreNote) scoreNote.textContent = '银 1200–1500 · 金 1501–1800 · 红 1801–2000 · 彩 2000+';
+        if (scoreNote) scoreNote.textContent = '高分段压缩计分（≤1500原样 / 1500~2000×60% / >2000×57%） · 击败渊主额外 +200 · 银 1200–1500 · 金 1501–1800 · 红 1801–2000 · 彩 2000+';
       } else {
         if (scoreLabel) scoreLabel.textContent = '本局得分';
         if (scoreTarget) scoreTarget.textContent = '/ ' + DATA.ABYSS.SCORE_THRESHOLD + ' 分';
@@ -2482,7 +2489,7 @@
       const abyssCapText = function () {
         if (!isAbyssBattle || !battle.damageByRound || !battle.round) return '';
         const cap = (battle.abyss && battle.abyss.hard)
-          ? (DATA.ABYSS_HARD.ROUND_DAMAGE_CAP || 90)
+          ? (DATA.ABYSS_HARD.ROUND_DAMAGE_CAP || 110)
           : (DATA.ABYSS.ROUND_DAMAGE_CAP || 62);
         const dealt = battle.damageByRound[battle.round.number] || 0;
         return ' 本回合金核稳固 ' + dealt + ' / ' + cap + '（达到上限后本回合后续伤害为 0）。';
@@ -2507,7 +2514,7 @@
         hint.textContent = '没有可发动的招式（可能是点数不足、冷却中或印记不足）；请点击「结束回合」。';
       } else if (isAbyssBattle && battle.abyss && battle.abyss.hard) {
         const hardRoundDealt = battle.damageByRound && battle.round ? (battle.damageByRound[battle.round.number] || 0) : 0;
-        const hardRoundCap = DATA.ABYSS_HARD.ROUND_DAMAGE_CAP || 90;
+        const hardRoundCap = DATA.ABYSS_HARD.ROUND_DAMAGE_CAP || 110;
         const harmChaos = (battle.chaosHarm && battle.chaosHarm.player) || 0;
         const harmThreshold = Core.getChaosHarmThreshold(battle) || 6;
         hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效）；有益混沌 ' + chaos + ' / ' + threshold +
