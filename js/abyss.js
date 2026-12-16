@@ -263,11 +263,26 @@
     return { red: 0, gold: 0, silver: 0 };
   }
 
+  /** 绝境当期最高分（不分角色）：每期只保留 1 个最高分；不写星星/奖杯/最佳角色成绩。 */
+  function emptyHard() {
+    return { periodKey: null, bestScore: 0, bestAt: 0 };
+  }
+
+  function normalizeHard(hard) {
+    const src = hard && typeof hard === 'object' ? hard : {};
+    return {
+      periodKey: typeof src.periodKey === 'string' && src.periodKey ? src.periodKey : null,
+      bestScore: Math.max(0, Math.round((Number(src.bestScore) || 0) * 10) / 10),
+      bestAt: Math.max(0, Number(src.bestAt) || 0)
+    };
+  }
+
   function createDefaultState() {
     return {
       version: 1,
       periodKey: null,
       stars: {},
+      hard: emptyHard(),
       trophies: emptyTrophies(),
       history: [],
       updatedAt: 0
@@ -287,6 +302,7 @@
         result.stars[charId] = normalizeRecord(src.stars[charId]);
       });
     }
+    result.hard = normalizeHard(src.hard);
     const trophies = src.trophies && typeof src.trophies === 'object' ? src.trophies : {};
     result.trophies = {
       red: Math.max(0, Math.floor(Number(trophies.red) || 0)),
@@ -367,6 +383,8 @@
     }
     data.periodKey = current.key;
     data.stars = {};
+    data.hard = emptyHard();
+    data.hard.periodKey = current.key;
     data.updatedAt = normalizeNow(now);
     return {
       state: data,
@@ -436,6 +454,47 @@
       settlement: synced.settlement,
       changed: synced.changed,
       clockRollback: !!synced.clockRollback
+    };
+  }
+
+  /** 读取当期绝境最高分（不分角色）；跨期/无记录返回 recorded:false。 */
+  function getHardBest(state, now) {
+    const data = normalizeState(state);
+    const current = periodInfo(now || Date.now());
+    const hard = data.hard || emptyHard();
+    if (!hard.bestAt || hard.periodKey !== current.key) {
+      return { recorded: false, score: 0, at: 0, periodKey: current.key };
+    }
+    return { recorded: true, score: hard.bestScore, at: hard.bestAt, periodKey: current.key };
+  }
+
+  /**
+   * 记录一次绝境得分：只保留当期所有角色中最高的 1 个分数，不分角色；不产生星星/奖杯/角色最佳。
+   * 返回 { state, period, improved, best, settlement }。
+   */
+  function recordHardScore(score, now) {
+    const when = now || Date.now();
+    const sync = ensureCurrent(when);
+    const data = sync.state;
+    const current = sync.period;
+    const value = Math.max(0, Math.round((Number(score) || 0) * 10) / 10);
+    const prev = data.hard && data.hard.periodKey === current.key
+      ? normalizeHard(data.hard)
+      : { periodKey: current.key, bestScore: 0, bestAt: 0 };
+    const hasPrev = !!prev.bestAt;
+    const improved = !hasPrev || value > prev.bestScore;
+    if (improved) {
+      data.hard = { periodKey: current.key, bestScore: value, bestAt: normalizeNow(when) };
+    } else {
+      data.hard = prev;
+    }
+    const saved = saveState(data);
+    return {
+      state: saved,
+      period: current,
+      improved: improved,
+      best: getHardBest(saved, when),
+      settlement: sync.settlement
     };
   }
 
@@ -529,6 +588,8 @@
     recordRun: recordRun,
     resetState: resetState,
     hardScoreTier: hardScoreTier,
-    canEnterHard: canEnterHard
+    canEnterHard: canEnterHard,
+    getHardBest: getHardBest,
+    recordHardScore: recordHardScore
   };
 });

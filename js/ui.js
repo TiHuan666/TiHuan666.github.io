@@ -552,6 +552,23 @@
     // 绝境入口：本期打满 9 星后出现在深渊界面最下方。
     const hardEntry = $('#abyss-hard-entry');
     if (hardEntry) hardEntry.hidden = !Abyss.canEnterHard(state);
+    // 绝境 UI：只显示当期最高的 1 个分数（不分角色），颜色沿用绝境分数档。
+    const hardBest = Abyss.getHardBest(state);
+    const hardBestScore = $('#abyss-hard-best-score');
+    const hardBestWrap = $('#abyss-hard-best');
+    if (hardBestScore) {
+      const bestTier = hardBest.recorded ? Abyss.hardScoreTier(hardBest.score) : { key: 'gray', label: '未达标' };
+      hardBestScore.textContent = hardBest.recorded ? Abyss.formatScore(hardBest.score) : '—';
+      hardBestScore.className = 'abyss-hard-best-score hard-tier-' + bestTier.key;
+      hardBestScore.title = hardBest.recorded
+        ? '本期绝境最高分（不分角色）· ' + bestTier.label
+        : '本期尚未完成绝境挑战';
+    }
+    if (hardBestWrap) {
+      hardBestWrap.setAttribute('aria-label', hardBest.recorded
+        ? '当期绝境最高分 ' + Abyss.formatScore(hardBest.score) + '，' + Abyss.hardScoreTier(hardBest.score).label
+        : '当期绝境最高分：暂无');
+    }
   }
 
   function updateAbyssCountdown() {
@@ -849,6 +866,15 @@
     const char = DATA.getCharacter(charId) || battle.player.char;
     const score = Abyss.computeScore(battle.damageByRound, result.rounds);
     const tier = Abyss.hardScoreTier(score);
+    // 记录当期绝境最高分（只保留 1 个、不分角色；不写星星/奖杯/角色最佳）。
+    let hardBestRecord = battle.hardBestRecord || null;
+    if (!battle.hardRecorded) {
+      hardBestRecord = Abyss.recordHardScore(score, Date.now());
+      App.abyssState = hardBestRecord.state;
+      App.abyssPeriod = hardBestRecord.period;
+      battle.hardRecorded = true;
+      battle.hardBestRecord = hardBestRecord;
+    }
     const isWin = result.winner === 'player';
     const isDraw = result.winner === 'draw';
     const title = isWin ? '绝境突破' : isDraw ? '绝境结束' : '绝境止步';

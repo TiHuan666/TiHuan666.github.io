@@ -9717,3 +9717,52 @@ body.android-app .abyss-hard-score { font-size: 64px; }
   .abyss-hard-desc { flex-basis: 100%; }
   .abyss-hard-char-grid { grid-template-columns: 1fr; }
 }
+
+/* 绝境入口：当期最高分（只显示 1 个、不分角色） */
+.abyss-hard-best {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 1px;
+  min-width: 94px;
+  padding: 0 14px;
+  border-left: 1px solid rgba(255, 220, 190, 0.18);
+  border-right: 1px solid rgba(255, 220, 190, 0.18);
+}
+.abyss-hard-best-label {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(255, 240, 228, 0.68);
+  white-space: nowrap;
+}
+.abyss-hard-best-score {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.abyss-hard-best-score.hard-tier-gray { color: #c4b9bf; }
+.abyss-hard-best-score.hard-tier-silver { color: #e3eaf4; }
+.abyss-hard-best-score.hard-tier-gold { color: #ffd47e; }
+.abyss-hard-best-score.hard-tier-red { color: #ff9a91; }
+.abyss-hard-best-score.hard-tier-rainbow {
+  background: linear-gradient(90deg, #ffc79e 0%, #ffe58f 24%, #b9f2b4 48%, #a8d4ff 74%, #e3b8ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+body.android-app .abyss-hard-best-score { font-size: 24px; }
+@media (max-width: 760px) {
+  .abyss-hard-best {
+    align-items: flex-start;
+    padding: 4px 0 0;
+    border-left: 0;
+    border-right: 0;
+  }
+}
