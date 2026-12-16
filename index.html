@@ -498,10 +498,16 @@
             <div class="combatant-status-row">
               <span class="mark-row" id="player-mark-row"></span>
               <button class="chaos-badge" id="player-chaos-badge" data-chaos-side="player" type="button" title="查看混沌与效果">
-                <span class="chaos-badge-label">混沌</span>
+                <span class="chaos-badge-label" id="player-chaos-label">混沌</span>
                 <b id="player-chaos-value">0</b>
                 <small id="player-chaos-max">/ 12</small>
                 <i class="chaos-badge-fill" id="player-chaos-fill"></i>
+              </button>
+              <button class="chaos-badge chaos-badge-harm" id="player-harm-chaos-badge" data-chaos-side="player-harm" type="button" title="查看有害混沌与效果" hidden>
+                <span class="chaos-badge-label">有害</span>
+                <b id="player-harm-chaos-value">0</b>
+                <small id="player-harm-chaos-max">/ 6</small>
+                <i class="chaos-badge-fill" id="player-harm-chaos-fill"></i>
               </button>
               <span class="shield-chip" id="player-shield-chip" hidden>盾 0</span>
               <span class="chaos-effect-chips" id="player-effect-chips"></span>

@@ -9766,3 +9766,113 @@ body.android-app .abyss-hard-best-score { font-size: 24px; }
     border-right: 0;
   }
 }
+
+/* ================= 绝境 · 双混沌（有益绿色 / 有害红色） ================= */
+.chaos-badge[hidden] {
+  display: none !important;
+}
+.chaos-badge.is-beneficial {
+  border-color: rgba(58, 142, 100, 0.46);
+  color: #2f7a57;
+  background: linear-gradient(135deg, rgba(232, 250, 240, 0.98), rgba(220, 243, 230, 0.94));
+}
+.chaos-badge.is-beneficial b { color: #27714f; }
+.chaos-badge.is-beneficial .chaos-badge-fill { background: linear-gradient(90deg, #9adcb6, #3e9c70); }
+.chaos-badge.is-beneficial:hover {
+  border-color: rgba(58, 142, 100, 0.7);
+  box-shadow: 0 3px 10px rgba(47, 122, 87, 0.18);
+}
+.chaos-badge.is-beneficial.is-charged {
+  border-color: rgba(58, 142, 100, 0.72);
+  background: linear-gradient(135deg, rgba(223, 250, 235, 0.99), rgba(205, 242, 222, 0.95));
+  animation: chaosChargeGreen 1.7s ease-in-out infinite;
+}
+@keyframes chaosChargeGreen {
+  0%, 100% { box-shadow: 0 0 0 rgba(58, 142, 100, 0.05); }
+  50% { box-shadow: 0 0 14px rgba(58, 142, 100, 0.28); }
+}
+.chaos-badge.is-harmful {
+  border-color: rgba(196, 72, 82, 0.46);
+  color: #a83a44;
+  background: linear-gradient(135deg, rgba(255, 236, 236, 0.98), rgba(252, 226, 229, 0.94));
+}
+.chaos-badge.is-harmful b { color: #a8323d; }
+.chaos-badge.is-harmful .chaos-badge-fill { background: linear-gradient(90deg, #f0b1b5, #cf4d58); }
+.chaos-badge.is-harmful:hover {
+  border-color: rgba(196, 72, 82, 0.7);
+  box-shadow: 0 3px 10px rgba(168, 50, 61, 0.18);
+}
+.chaos-badge.is-harmful.is-charged {
+  border-color: rgba(196, 72, 82, 0.72);
+  background: linear-gradient(135deg, rgba(255, 229, 230, 0.99), rgba(250, 210, 214, 0.95));
+  animation: chaosChargeRed 1.7s ease-in-out infinite;
+}
+@keyframes chaosChargeRed {
+  0%, 100% { box-shadow: 0 0 0 rgba(196, 72, 82, 0.05); }
+  50% { box-shadow: 0 0 14px rgba(196, 72, 82, 0.28); }
+}
+
+/* 混沌详情：绝境双列 */
+.chaos-detail-head.chaos-detail-head-dual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.chaos-dual-col {
+  padding: 9px 11px;
+  border: 1px solid rgba(104, 79, 94, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 252, 247, 0.76);
+}
+.chaos-dual-col > span {
+  display: block;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  margin-bottom: 2px;
+}
+.chaos-dual-col > div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.chaos-dual-col b {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 1;
+}
+.chaos-dual-col em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+.chaos-detail-head-dual small {
+  display: block;
+  margin: 4px 0 0;
+  max-width: none;
+  text-align: left;
+  font-size: 8.5px;
+  line-height: 1.55;
+}
+.chaos-detail-head-dual small b {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 800;
+  color: inherit;
+}
+.chaos-dual-col.is-beneficial {
+  border-color: rgba(58, 142, 100, 0.3);
+  background: linear-gradient(150deg, rgba(236, 251, 243, 0.94), rgba(245, 252, 247, 0.8));
+}
+.chaos-dual-col.is-beneficial > span,
+.chaos-dual-col.is-beneficial b { color: #27714f; }
+.chaos-dual-col.is-harmful {
+  border-color: rgba(196, 72, 82, 0.3);
+  background: linear-gradient(150deg, rgba(255, 238, 238, 0.94), rgba(255, 247, 247, 0.8));
+}
+.chaos-dual-col.is-harmful > span,
+.chaos-dual-col.is-harmful b { color: #a8323d; }
