@@ -834,7 +834,7 @@
           target: 'self',
           max: 6,
           color: '#3f7fb8',
-          descHtml: '青溟剑的剑势，最多 <span class="num">6</span> 层。进入【明心境】时获得 <span class="num">6</span> 层；格挡或【明心境·飞光】消耗 <span class="num">1</span> 层；【斩妄开天】消耗全部，每层额外造成 <span class="num">6</span> 点伤害；耗尽时提前结束【明心境】。',
+          descHtml: '青溟剑的剑势，最多 <span class="num">6</span> 层。进入【明心境】时获得 <span class="num">6</span> 层；格挡或【明心境·飞光】消耗 <span class="num">1</span> 层；【斩妄开天】消耗全部，每层额外造成 <span class="num">6</span> 点伤害；耗尽时提前结束【明心境】。<br>深渊/绝境中：【斩妄开天】的这部分青溟额外伤害不参与渊主的星核吸收与噬能，单独结算，但仍计入每回合承伤上限。',
           startingValue: 0
         }
       ],
@@ -917,7 +917,7 @@
           damagePerSpentMark: { id: 'qingming', ratio: 6 },
           endMind: true,
           brief: '不耗点 · 24 伤害 + 每层青溟+6 · 结束明心境',
-          descHtml: '在【明心境】中召唤巨剑斩落。不消耗行动点，造成 <span class="num">24</span> 点伤害，消耗全部【青溟剑势】，每层额外造成 <span class="num">6</span> 点伤害；使用后退出【明心境】并关闭【以太帷幕·决裁】。'
+          descHtml: '在【明心境】中召唤巨剑斩落。不消耗行动点，造成 <span class="num">24</span> 点伤害，消耗全部【青溟剑势】，每层额外造成 <span class="num">6</span> 点伤害；使用后退出【明心境】并关闭【以太帷幕·决裁】。<br>深渊/绝境中：青溟剑势的额外伤害不参与星核吸收与噬能，单独结算，但仍计入每回合承伤上限。'
         }
       ]
     }
@@ -1039,7 +1039,7 @@
   }
 
   return {
-    VERSION: '2.3.6',
+    VERSION: '2.3.7',
     ROUTE_COUNT: ROUTE_COUNT,
     ROUTE_LENGTH: ROUTE_LENGTH,
     CHAOS_THRESHOLD: CHAOS_THRESHOLD,

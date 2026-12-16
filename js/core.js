@@ -1017,6 +1017,15 @@
       const zc = abyssRules.ZERO_COST_DAMAGE_REDUCTION != null ? abyssRules.ZERO_COST_DAMAGE_REDUCTION : 0;
       if (zc > 0) amount = ceilInt(amount * Math.max(0, 1 - zc));
     }
+    // 深渊/绝境：青溟剑势等“印记额外伤害”不参与星核吸收与噬能，单独在减伤后加入；
+    // 仍计入星核稳固的每回合承伤上限（见下方 roundCap）。
+    if (opts.bonusDamage && state.mode === 'abyss' && attackerSide === 'player' && target.side === 'enemy') {
+      const bonus = Math.max(0, Math.round(opts.bonusDamage || 0));
+      if (bonus > 0) {
+        amount += bonus;
+        out.bonusDamage = bonus;
+      }
+    }
     // 深渊“星核稳固”：每回合最多承受 ROUND_DAMAGE_CAP 点玩家伤害；超出部分被吸收。
     // 先结算0费/其他减伤，再按每回合上限截断。
     // 在伤害入口统一限制，技能/自动终结技/长按自动伤害/反击均覆盖，且只影响对渊主的伤害。
@@ -1859,6 +1868,10 @@
     // 基础伤害
     let hits = [];
     let baseDamage = 0;
+    let spentMarkBonus = 0;
+    let spentMarkCount = 0;
+    // 仅青溟剑势的额外伤害单独结算；其他印记加成（如鸣人查克拉）仍并入本次技能伤害并受行动上限。
+    const separateMarkBonus = state.mode === 'abyss' && side === 'player' && target.side === 'enemy' && !!skill.damagePerSpentMark && skill.damagePerSpentMark.id === 'qingming';
     if (noDamage) {
       baseDamage = 0;
     } else if (skill.clones) {
@@ -1872,7 +1885,15 @@
       const spentBase = skill.damage || 0;
       const spentId = skill.damagePerSpentMark.id;
       const spentAmount = spentMarks[spentId] != null ? spentMarks[spentId] : getMark(actor, spentId);
-      baseDamage = spentBase + spentAmount * (skill.damagePerSpentMark.ratio || 0);
+      const markBonus = spentAmount * (skill.damagePerSpentMark.ratio || 0);
+      if (separateMarkBonus) {
+        // 深渊/绝境：基础伤害走 星核吸收→噬能；青溟剑势额外伤害在减伤后单独加入，仍受回合上限。
+        baseDamage = spentBase;
+        spentMarkBonus = markBonus;
+        spentMarkCount = spentAmount;
+      } else {
+        baseDamage = spentBase + markBonus;
+      }
     } else {
       baseDamage = skill.damage || 0;
     }
@@ -1960,7 +1981,7 @@
     }
     const damageResult = noDamage
       ? { damage: 0, absorbed: 0, protectedKind: null }
-      : applyDamage(state, side, target, totalDamage, { blockable: !skill.unblockable, zeroCost: skill.cost === 0 });
+      : applyDamage(state, side, target, totalDamage, { blockable: !skill.unblockable, zeroCost: skill.cost === 0, bonusDamage: spentMarkBonus });
     const actualDamage = damageResult.damage;
     const shieldAbsorbed = damageResult.absorbed;
 
@@ -2021,6 +2042,9 @@
         '，造成 ' + actualDamage + ' 点伤害。';
     }
     pushLog(state, logText, side);
+    if (spentMarkBonus > 0) {
+      pushLog(state, '【青溟剑势】消耗 ' + spentMarkCount + ' 层：额外伤害 ' + spentMarkBonus + ' 点（不参与星核吸收/噬能；计入每回合承伤上限）。', 'buff');
+    }
     if (shieldAbsorbed > 0) pushLog(state, '护盾抵挡了 ' + shieldAbsorbed + ' 点伤害。', 'buff');
     if (critCount > 0) pushLog(state, '暴击！「' + skill.name + '」额外爆发，造成 ' + actualDamage + ' 点伤害。', 'crit');
     if (flagApplied) pushLog(state, '【旗令】号令生效：本次技能伤害翻倍。', 'buff');
@@ -2103,6 +2127,9 @@
       marksConsumed: consumed.details.reduce(function (sum, item) { return sum + item.count; }, 0),
       markBonus: consumed.damage,
       markDetails: consumed.details,
+      spentMarkBonus: spentMarkBonus,
+      spentMarkCount: spentMarkCount,
+      bonusDamage: damageResult.bonusDamage || 0,
       marksAdded: marksAdded.reduce(function (sum, item) { return sum + item.count; }, 0),
       markAddedDetails: marksAdded,
       autoUlt: autoUlt,
