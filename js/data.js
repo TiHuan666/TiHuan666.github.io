@@ -20,6 +20,10 @@
     ROUND_BLOCK: 25,
     CHAOS_THRESHOLD: 6,
     LIMITED_COUNT: 3,
+    // 深渊专属：同一组 25 格内，格子越靠后，大点数权重越高（0=均匀）；不影响普通/天梯。
+    ROUTE_LATE_BIAS: 1,
+    // 前 N 回合易伤，第 N+1 回合起暴走。
+    EXPOSE_ROUNDS: 10,
     CORE_VULNERABILITY: 1.2,
     ENRAGE_DAMAGE_BONUS: 0.5,
     // 渊主通用机制参数（2026-12-15 平衡；全部是通用规则，不针对具体角色）：
@@ -37,6 +41,39 @@
       { from: 11, to: 15, mult: 1.5 },
       { from: 16, to: 25, mult: 1 },
       { from: 26, to: null, mult: 0.75 }
+    ]
+  };
+
+  /**
+   * 深渊·绝境：打满 9 星后解锁；当期 3 名限定角色任选其一。
+   * - 与深渊普通模式同一套流程（无签运/自动路线/仅有益混沌/无混沌BOSS），但 BOSS 固定 500 生命；
+   * - 50 回合上限；没有星星/奖杯，只显示分数与分数颜色档位；
+   * - 数值与机制为绝境单独配置，不影响普通深渊。
+   */
+  const ABYSS_HARD = {
+    id: 'abyss_hard',
+    BOSS_HP: 500,
+    MAX_ROUNDS: 50,
+    ROUND_BLOCK: 25,
+    ROUND_LIMIT: 50,
+    SCORE_THRESHOLD: 1200,
+    CHAOS_THRESHOLD: 6,
+    LIMITED_COUNT: 3,
+    ROUTE_LATE_BIAS: 0.9,
+    EXPOSE_ROUNDS: 10,
+    CORE_VULNERABILITY: 1.36,
+    ENRAGE_DAMAGE_BONUS: 0.5,
+    ROUND_DAMAGE_CAP: 90,
+    ACTION_DAMAGE_CAP: 24,
+    ZERO_COST_DAMAGE_REDUCTION: 0.55,
+    HIGH_COST_BONUS_THRESHOLD: 8,
+    HIGH_COST_DAMAGE_BONUS: 0.2,
+    SCORE_TIERS: [
+      { key: 'gray', label: '未达标', min: -Infinity, max: 1199.999 },
+      { key: 'silver', label: '银色', min: 1200, max: 1500 },
+      { key: 'gold', label: '金色', min: 1500.001, max: 1800 },
+      { key: 'red', label: '红色', min: 1800.001, max: 2000 },
+      { key: 'rainbow', label: '彩色', min: 2000.001, max: Infinity }
     ]
   };
 
@@ -891,6 +928,7 @@
    * 设计要点（经 6 名角色模拟验证，满星率均 >= 30%，得分条件保持 1200）：
    * - 生命固定 400；
    * - 无回合上限；每打完 25 回合且双方存活，就再次随机分配 25 格路线（双方）。
+   * - 每组 25 格内，格子越靠后，大点数的权重越高（ROUTE_LATE_BIAS=1）；前 25 格在战斗前一次性随机完成并显示。
    * - 星核稳固：每回合最多受到 62 点伤害（超出部分被吸收），跨回合不累计；
    * - 星核吸收：每次技能行动最多造成 24 点伤害（单次行动超出部分被吸收）；
    * - 噬能：不消耗行动点（0 费）的技能伤害降低 55%；
@@ -974,6 +1012,14 @@
     ]
   };
 
+  /** 绝境 BOSS：同一渊主，生命固定 500；机制/数值可独立于深渊普通模式调整（不写角色名/角色专属状态）。 */
+  const ABYSS_HARD_BOSS = JSON.parse(JSON.stringify(ABYSS_BOSS));
+  ABYSS_HARD_BOSS.stats.hp = 500;
+  ABYSS_HARD_BOSS.title = '绝境渊主';
+  ABYSS_HARD_BOSS.difficulty = '500 生命 · 50 回合上限';
+  ABYSS_HARD_BOSS.passive.descHtml = '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">136%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">90</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">55%</span>（在星核吸收之后结算）。<br><b>重击破绽</b>：消耗 <span class="num">8</span> 点及以上行动点的技能，本次伤害提高 <span class="num">20%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>绝境中渊主生命固定 <span class="num">500</span>，50 回合内未分出胜负则按当前得分结算；渊主不会获得混沌值，也不会受到任何混沌效果影响。';
+  ABYSS_HARD_BOSS.passive.short = '绝境：HP500 · 前10回合易伤+136% · 第11回合起暴走 · 星核稳固90/行动24 · 噬能 · 重击破绽 · 噬击';
+
   const SKILL_TYPE_LABEL = {
     normal: '普通技能',
     enhanced: '强化技能',
@@ -993,12 +1039,14 @@
   }
 
   return {
-    VERSION: '2.3.2',
+    VERSION: '2.3.4',
     ROUTE_COUNT: ROUTE_COUNT,
     ROUTE_LENGTH: ROUTE_LENGTH,
     CHAOS_THRESHOLD: CHAOS_THRESHOLD,
     ABYSS: ABYSS,
+    ABYSS_HARD: ABYSS_HARD,
     ABYSS_BOSS: ABYSS_BOSS,
+    ABYSS_HARD_BOSS: ABYSS_HARD_BOSS,
     ROUTE_NUMERALS: ROUTE_NUMERALS,
     ROUTE_NAMES: ROUTE_NAMES,
     TAGS: TAGS,
@@ -1007,6 +1055,7 @@
     SKILL_TYPE_LABEL: SKILL_TYPE_LABEL,
     getCharacter: getCharacter,
     getAbyssBoss: function () { return ABYSS_BOSS; },
+    getAbyssHardBoss: function () { return ABYSS_HARD_BOSS; },
     getTag: getTag,
     getChaosEffect: getChaosEffect
   };

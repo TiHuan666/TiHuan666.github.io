@@ -474,6 +474,27 @@
     return saveState(fresh);
   }
 
+  /** 绝境分数档位：<1200 灰；1200-1500 银；>1500-1800 金；>1800-2000 红；>2000 彩。 */
+  function hardScoreTier(score) {
+    const value = Number(score) || 0;
+    const tiers = (DATA.ABYSS_HARD && DATA.ABYSS_HARD.SCORE_TIERS) || [
+      { key: 'gray', label: '未达标', min: -Infinity, max: 1199.999 },
+      { key: 'silver', label: '银色', min: 1200, max: 1500 },
+      { key: 'gold', label: '金色', min: 1500.001, max: 1800 },
+      { key: 'red', label: '红色', min: 1800.001, max: 2000 },
+      { key: 'rainbow', label: '彩色', min: 2000.001, max: Infinity }
+    ];
+    for (let i = 0; i < tiers.length; i += 1) {
+      if (value >= tiers[i].min && value <= tiers[i].max) return tiers[i];
+    }
+    return tiers[0];
+  }
+
+  /** 绝境解锁条件：本期累计 9 星（打满 9 颗星）。 */
+  function canEnterHard(state) {
+    return getStarsTotal(state || loadState()) >= ((DATA.ABYSS && DATA.ABYSS.TROPHY_STARS && DATA.ABYSS.TROPHY_STARS.red) || 9);
+  }
+
   return {
     STORAGE_KEY: STORAGE_KEY,
     ABYSS: ABYSS,
@@ -506,6 +527,8 @@
     saveState: saveState,
     ensureCurrent: ensureCurrent,
     recordRun: recordRun,
-    resetState: resetState
+    resetState: resetState,
+    hardScoreTier: hardScoreTier,
+    canEnterHard: canEnterHard
   };
 });

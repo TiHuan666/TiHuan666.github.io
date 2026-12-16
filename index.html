@@ -209,6 +209,14 @@
           <div class="abyss-progress" id="abyss-progress-line"></div>
         </div>
       </div>
+      <div class="abyss-hard-entry" id="abyss-hard-entry" hidden>
+        <button class="abyss-hard-entry-button" type="button" data-action="open-abyss-hard" aria-label="进入绝境挑战">
+          <span class="abyss-hard-kicker">ABYSS · DESPERATE</span>
+          <span class="abyss-hard-title">绝境</span>
+          <span class="abyss-hard-desc">已打满 9 星 · 50 回合上限 · 渊主 HP 500 · 仅计分数，无星星与奖杯</span>
+          <span class="abyss-hard-cta">选择当期角色进入 →</span>
+        </button>
+      </div>
     </section>
 
     <!-- 角色图鉴 -->
@@ -444,6 +452,11 @@
           <div class="order-card">
             <span class="order-kicker">TURN ORDER</span>
             <p id="turn-order-text">双方未行动</p>
+          </div>
+          <div class="order-card abyss-score-card" id="abyss-score-card" hidden>
+            <span class="order-kicker" id="abyss-score-label">本局得分</span>
+            <p class="abyss-score-value"><strong id="abyss-live-score">0</strong><span id="abyss-score-target">/ 1200 分</span></p>
+            <p class="abyss-score-note" id="abyss-score-note">实时累计 · 25 回合内完成更易高分</p>
           </div>
           <div class="hint-card" id="battle-hint">
             <span class="hint-mark">!</span>
