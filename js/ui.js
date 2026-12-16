@@ -779,7 +779,7 @@
       '<div class="modal-card abyss-hard-select-card">' +
         '<p class="eyebrow">ABYSS · DESPERATE</p>' +
         '<h3>绝境 · 选择角色</h3>' +
-        '<p class="abyss-hard-intro">挑战绝境的当期渊主：<b>渊主 HP 固定 1000</b>，<b>50 回合上限</b>；无签运、自动随机路线、仅有益混沌，流程与深渊普通模式一致。绝境没有星星与奖杯，<b>只按本局分数结算</b>。</p>' +
+        '<p class="abyss-hard-intro">挑战绝境的当期渊主：<b>渊主 HP 固定 1000</b>，<b>50 回合上限</b>；无签运、自动随机路线；双混沌：<b>有益混沌</b>（消耗点数 +1，6 点得有益效果）、<b>有害混沌</b>（被攻击 +1，6 点得有害效果），两者分开计算；流程与深渊普通模式一致。绝境没有星星与奖杯，<b>只按本局分数结算</b>。</p>' +
         '<div class="abyss-hard-boss-line"><span class="abyss-boss-glyph">' + boss.glyph + '</span><div><strong>' + boss.name + ' · ' + boss.title + '</strong><small>前 10 回合易伤 +' + Math.round(DATA.ABYSS_HARD.CORE_VULNERABILITY * 100) + '% · 第 11 回合起暴走 +' + Math.round(DATA.ABYSS_HARD.ENRAGE_DAMAGE_BONUS * 100) + '% · 星核稳固 ' + DATA.ABYSS_HARD.ROUND_DAMAGE_CAP + '/回合 · 吸收 ' + DATA.ABYSS_HARD.ACTION_DAMAGE_CAP + '/行动 · 噬能 · 重击破绽 · 噬击</small></div></div>' +
         '<div class="abyss-hard-char-grid">' + chars.map(function (char) {
           return '<button class="abyss-hard-char" type="button" data-hard-char="' + char.id + '" style="' + charStyle(char) + '" aria-label="使用' + char.name + '进入绝境">' +
@@ -905,7 +905,7 @@
         '<div class="result-stats abyss-result-stats">' +
           '<div><span>本局伤害</span><strong>' + battle.stats.playerDamage + '</strong></div>' +
           '<div><span>用时回合</span><strong>' + result.rounds + ' / 50</strong></div>' +
-          '<div><span>混沌涌动</span><strong>' + battle.stats.chaosEffects + ' 次</strong></div>' +
+          '<div><span>混沌触发</span><strong>' + battle.stats.chaosEffects + ' 次</strong></div>' +
           '<div><span>使用角色</span><strong>' + char.name + '</strong></div>' +
         '</div>' +
         '<div class="abyss-hard-note">绝境没有星星与奖杯，只按本局分数结算；不改变普通深渊的星数、最佳成绩与奖杯。50 回合内未击败渊主也按当前得分结算。</div>' +
@@ -1677,6 +1677,11 @@
     const enemyChaosMax = $('#enemy-chaos-max');
     if (playerChaosMax) playerChaosMax.textContent = '/ ' + Core.getChaosThreshold(battle);
     if (enemyChaosMax) enemyChaosMax.textContent = '/ ' + Core.getChaosThreshold(battle);
+    const harmChaosMax = $('#player-harm-chaos-max');
+    const harmThresholdSetup = Core.getChaosHarmThreshold(battle);
+    if (harmChaosMax) harmChaosMax.textContent = '/ ' + (harmThresholdSetup || 6);
+    const harmBadgeSetup = $('#player-harm-chaos-badge');
+    if (harmBadgeSetup) harmBadgeSetup.hidden = harmThresholdSetup <= 0;
     screen.style.setProperty('--player-accent', battle.player.color);
     screen.style.setProperty('--player-accent-soft', battle.player.char.colorSoft);
     screen.style.setProperty('--enemy-accent', battle.enemy.color);
@@ -1707,7 +1712,7 @@
       modeBadge.classList.toggle('is-hard', isHardBattleBadge);
       modeBadge.classList.toggle('is-ladder', isLadderBattle);
       if (isHardBattleBadge) {
-        modeBadge.title = '绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 仅计分数 · 无星无杯';
+        modeBadge.title = '绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 双混沌 · 仅计分数 · 无星无杯';
       } else if (isAbyssBattle) {
         modeBadge.title = '深渊试炼 · 无签运 · 仅有益混沌 · 不参与天梯';
       } else if (isLadderBattle) {
@@ -2050,6 +2055,10 @@
     if (!battle) return;
     const threshold = Core.getChaosThreshold(battle);
     const isAbyssBattle = !!battle.abyssMode;
+    const isHardBattle = isAbyssBattle && !!(battle.abyss && battle.abyss.hard);
+    const harmThreshold = Core.getChaosHarmThreshold(battle);
+    const playerChaosLabel = $('#player-chaos-label');
+    if (playerChaosLabel) playerChaosLabel.textContent = isHardBattle ? '有益' : '混沌';
     [['player', battle.player], ['enemy', battle.enemy]].forEach(function (entry) {
       const side = entry[0];
       const value = (isAbyssBattle && side === 'enemy') ? 0 : (battle.chaos[side] || 0);
@@ -2063,8 +2072,11 @@
       if (valueEl) valueEl.textContent = value;
       if (fill) fill.style.width = clampPercent(value / threshold) + '%';
       if (badge) {
+        badge.classList.toggle('is-beneficial', isHardBattle && side === 'player');
         badge.classList.toggle('is-charged', value >= threshold * 0.75);
-        if (isAbyssBattle && side === 'enemy') badge.title = '渊主不受混沌影响';
+        if (isHardBattle && side === 'player') {
+          badge.title = '有益混沌 ' + value + ' / ' + threshold + ' · 每消耗 1 点行动点 +1 · 达到 ' + threshold + ' 获得一个有益效果 · 点击查看';
+        } else if (isAbyssBattle && side === 'enemy') badge.title = '渊主不受混沌影响';
         else if (isAbyssBattle) badge.title = '深渊混沌 ' + value + ' / ' + threshold + ' · 仅有益效果 · 点击查看';
         else badge.title = '混沌 ' + value + ' / ' + threshold + ' · 点击查看当前效果';
       }
@@ -2085,6 +2097,22 @@
       }
       chips.innerHTML = shown.join('');
     });
+    // 绝境有害混沌（红色）：仅在绝境显示第二个混沌值 UI，与有益混沌分开。
+    const harmBadge = $('#player-harm-chaos-badge');
+    const harmValueEl = $('#player-harm-chaos-value');
+    const harmFill = $('#player-harm-chaos-fill');
+    if (harmBadge) {
+      harmBadge.hidden = !isHardBattle;
+      if (isHardBattle) {
+        const hv = (battle.chaosHarm && battle.chaosHarm.player) || 0;
+        const ht = harmThreshold || 6;
+        if (harmValueEl) harmValueEl.textContent = hv;
+        if (harmFill) harmFill.style.width = clampPercent(hv / ht) + '%';
+        harmBadge.classList.add('is-harmful');
+        harmBadge.classList.toggle('is-charged', hv >= ht * 0.75);
+        harmBadge.title = '有害混沌 ' + hv + ' / ' + ht + ' · 每次被渊主攻击 +1 · 达到 ' + ht + ' 获得一个有害效果 · 点击查看';
+      }
+    }
   }
 
   function clampPercent(value) {
@@ -2100,6 +2128,9 @@
     const shield = Core.getShield(battle, side);
     const threshold = Core.getChaosThreshold(battle);
     const isAbyssBattle = !!battle.abyssMode;
+    const isHardBattle = isAbyssBattle && !!(battle.abyss && battle.abyss.hard);
+    const harmThreshold = Core.getChaosHarmThreshold(battle);
+    const harmValue = (battle.chaosHarm && battle.chaosHarm[side]) || 0;
     const currentRound = battle.round ? battle.round.number : 1;
     const list = effects.length
       ? effects.map(function (effect) {
@@ -2116,12 +2147,17 @@
       : '';
     showOverlay(
       '<div class="modal-card chaos-detail-card">' +
-        '<p class="eyebrow">CHAOS · ' + (side === 'player' ? 'YOU' : 'OPPONENT') + (isAbyssBattle ? ' · ABYSS' : '') + '</p>' +
-        '<h3>' + fighter.name + ' · 混沌' + (isAbyssBattle ? '（深渊）' : '') + '</h3>' +
-        '<div class="chaos-detail-head"><b>' + (battle.chaos[side] || 0) + '</b><span>/ ' + threshold + '</span>' +
-          '<small>' + (isAbyssBattle
-            ? '（深渊：每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个<b>有益</b>混沌效果）'
-            : '每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个只作用于自己的效果') + '</small></div>' +
+        '<p class="eyebrow">CHAOS · ' + (side === 'player' ? 'YOU' : 'OPPONENT') + (isHardBattle ? ' · ABYSS HARD' : (isAbyssBattle ? ' · ABYSS' : '')) + '</p>' +
+        '<h3>' + fighter.name + ' · 混沌' + (isHardBattle ? '（绝境 · 双混沌）' : (isAbyssBattle ? '（深渊）' : '')) + '</h3>' +
+        (isHardBattle && side === 'player'
+          ? '<div class="chaos-detail-head chaos-detail-head-dual">' +
+              '<div class="chaos-dual-col is-beneficial"><span>有益混沌</span><div><b>' + (battle.chaos[side] || 0) + '</b><em>/ ' + threshold + '</em></div><small>每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个<b>有益</b>效果</small></div>' +
+              '<div class="chaos-dual-col is-harmful"><span>有害混沌</span><div><b>' + harmValue + '</b><em>/ ' + (harmThreshold || 6) + '</em></div><small>每次被渊主攻击 +1；达到 ' + (harmThreshold || 6) + ' 随机获得一个<b>有害</b>效果</small></div>' +
+            '</div>'
+          : '<div class="chaos-detail-head"><b>' + (battle.chaos[side] || 0) + '</b><span>/ ' + threshold + '</span>' +
+              '<small>' + (isAbyssBattle
+                ? '（深渊：每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个<b>有益</b>混沌效果）'
+                : '每消耗 1 点行动点 +1；达到 ' + threshold + ' 随机获得一个只作用于自己的效果') + '</small></div>') +
         shieldHtml +
         '<div class="chaos-detail-list">' + list + '</div>' +
         '<button class="primary-button" data-close-overlay type="button"><span>关闭</span></button>' +
@@ -2442,16 +2478,25 @@
     } else if (battle.phase === 'enemy') {
       hint.textContent = isAbyssBattle ? '渊主正在根据当前点数规划招式组合。' : '人机正在根据当前点数规划招式组合。';
     } else if (battle.phase === 'player') {
+      // 深渊/绝境：星核稳固的回合承伤进度（叶瞬光明心境提示会提前 return，需显式追加）。
+      const abyssCapText = function () {
+        if (!isAbyssBattle || !battle.damageByRound || !battle.round) return '';
+        const cap = (battle.abyss && battle.abyss.hard)
+          ? (DATA.ABYSS_HARD.ROUND_DAMAGE_CAP || 90)
+          : (DATA.ABYSS.ROUND_DAMAGE_CAP || 62);
+        const dealt = battle.damageByRound[battle.round.number] || 0;
+        return ' 本回合金核稳固 ' + dealt + ' / ' + cap + '（达到上限后本回合后续伤害为 0）。';
+      };
       if (battle.player.char.id === 'yeshunguang') {
         if (battle.player.flags.mindActive) {
           hint.textContent = '【明心境】剩余 ' + (battle.player.flags.mindRoundsLeft || 0) +
             ' 回合 · 青溟剑势 ' + Core.getMark(battle.player, 'qingming') +
-            ' 层：受到攻击时可格挡并反击；青溟剑势耗尽会提前结束；也可点击「结束回合」。';
+            ' 层：受到攻击时可格挡并反击；青溟剑势耗尽会提前结束；也可点击「结束回合」。' + abyssCapText();
           return;
         }
         if (Core.canEnterMindState(battle, 'player')) {
           hint.textContent = '【剑势】已有 ' + Core.getMark(battle.player, 'sword') +
-            ' 层：长按普通技能 1.5 秒可进入【明心境】（消耗 6 层剑势与 10% 当前生命，造成 6 点伤害）；短按仍使用普通技能，也可点击「结束回合」。';
+            ' 层：长按普通技能 1.5 秒可进入【明心境】（消耗 6 层剑势与 10% 当前生命，造成 6 点伤害）；短按仍使用普通技能，也可点击「结束回合」。' + abyssCapText();
           return;
         }
       }
@@ -2461,11 +2506,17 @@
       if (!usable.length) {
         hint.textContent = '没有可发动的招式（可能是点数不足、冷却中或印记不足）；请点击「结束回合」。';
       } else if (isAbyssBattle && battle.abyss && battle.abyss.hard) {
-        hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效）；混沌 ' + chaos + ' / ' + threshold +
-          '（每消耗 1 点 +1；仅有益效果）；50 回合上限；只计分数，无星星与奖杯；10 回合内击破渊主更易达成高分。';
+        const hardRoundDealt = battle.damageByRound && battle.round ? (battle.damageByRound[battle.round.number] || 0) : 0;
+        const hardRoundCap = DATA.ABYSS_HARD.ROUND_DAMAGE_CAP || 90;
+        const harmChaos = (battle.chaosHarm && battle.chaosHarm.player) || 0;
+        const harmThreshold = Core.getChaosHarmThreshold(battle) || 6;
+        hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效）；有益混沌 ' + chaos + ' / ' + threshold +
+          '（消耗1点+1）；有害混沌 ' + harmChaos + ' / ' + harmThreshold + '（被攻击+1）；50 回合上限；本回合已造成 ' + hardRoundDealt + ' / ' + hardRoundCap + ' 点伤害（星核稳固，达到上限后本回合后续伤害为 0）；只计分数，无星无杯。';
       } else if (isAbyssBattle) {
+        const abyssRoundDealt = battle.damageByRound && battle.round ? (battle.damageByRound[battle.round.number] || 0) : 0;
+        const abyssRoundCap = DATA.ABYSS.ROUND_DAMAGE_CAP || 62;
         hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效）；混沌 ' + chaos + ' / ' + threshold +
-          '（每消耗 1 点 +1；仅有益效果）；无回合限制，每 25 回合重随机路线；10 回合内击破渊主更易达成高分。';
+          '（每消耗 1 点 +1；仅有益效果）；无回合限制，每 25 回合重随机路线；本回合已造成 ' + abyssRoundDealt + ' / ' + abyssRoundCap + ' 点伤害（星核稳固，达到上限后本回合后续伤害为 0）；10 回合内击破渊主更易达成高分。';
       } else {
         hint.textContent = '行动点 ' + battle.pools.player + '（本回合有效，不保留）；混沌 ' + chaos + ' / ' + threshold +
           '（每消耗 1 点 +1）；技能冷却与印记条件可在技能栏查看。';
@@ -3451,7 +3502,8 @@
     document.addEventListener('click', function (event) {
       const chaosBadge = event.target.closest('[data-chaos-side]');
       if (chaosBadge && App.battle) {
-        openChaosPanel(chaosBadge.getAttribute('data-chaos-side'));
+        const chaosSide = chaosBadge.getAttribute('data-chaos-side');
+        openChaosPanel(chaosSide === 'player-harm' ? 'player' : chaosSide);
         return;
       }
       const markChip = event.target.closest('[data-mark-id]');

@@ -268,7 +268,8 @@
       tag: tag,
       mode: isAbyss ? 'abyss' : 'normal',
       chaosThreshold: isAbyss ? (rules.CHAOS_THRESHOLD || 6) : CHAOS_THRESHOLD,
-      chaosOnlyBuff: isAbyss,
+      chaosHarmThreshold: isHard ? (rules.HARM_CHAOS_THRESHOLD || 6) : 0,
+      chaosOnlyBuff: isAbyss && !isHard,
       damageByRound: isAbyss ? {} : null,
       abyss: isAbyss ? {
         bossId: enemyChar.id,
@@ -307,6 +308,7 @@
         pointsMult: { player: 1, enemy: 1 }
       },
       chaos: { player: 0, enemy: 0 },
+      chaosHarm: { player: 0, enemy: 0 },
       effects: { player: [], enemy: [] },
       shields: { player: 0, enemy: 0 },
       pendingForcedEnd: false,
@@ -340,7 +342,11 @@
       });
       pushLog(state, (isHard ? '绝境挑战开始：' : '深渊挑战开始：') + playerChar.name + ' 对阵 ' + enemyChar.name + '。', 'system');
       pushLog(state, '渊主生命 ' + enemyChar.stats.hp + '；前 ' + exposeRounds + ' 回合【渊核裸露】（技能伤害 +' + Math.round(coreVuln * 100) + '%），第 ' + (exposeRounds + 1) + ' 回合起核心闭合并【暴走】。', 'abyss');
-      pushLog(state, '深渊没有签运；玩家只能获得有益混沌（每消耗 1 点 +1，达到 ' + (rules.CHAOS_THRESHOLD || 6) + ' 触发），渊主不受混沌影响。', 'abyss');
+      if (isHard) {
+        pushLog(state, '绝境没有签运；玩家拥有两种混沌：有益混沌（每消耗 1 点行动点 +1，达到 ' + (rules.CHAOS_THRESHOLD || 6) + ' 获得一个有益效果）与有害混沌（每次被渊主攻击 +1，达到 ' + (rules.HARM_CHAOS_THRESHOLD || 6) + ' 获得一个有害效果）；两者分开计算，渊主不受混沌影响。', 'abyss');
+      } else {
+        pushLog(state, '深渊没有签运；玩家只能获得有益混沌（每消耗 1 点 +1，达到 ' + (rules.CHAOS_THRESHOLD || 6) + ' 触发），渊主不受混沌影响。', 'abyss');
+      }
       if (isHard) pushLog(state, '绝境试炼：50 回合上限；没有星星与奖杯，只按本局得分结算。', 'abyss');
     } else {
       pushLog(state, '签运已落定：' + tag.name + ' · ' + stripHtml(tag.effectHtml), 'tag');
@@ -499,6 +505,13 @@
     return (state && typeof state.chaosThreshold === 'number') ? state.chaosThreshold : CHAOS_THRESHOLD;
   }
 
+  /** 绝境有害混沌阈值（被攻击 +1）；非绝境返回 0（无有害混沌）。 */
+  function getChaosHarmThreshold(state) {
+    return (state && state.mode === 'abyss' && state.abyss && state.abyss.hard)
+      ? (typeof state.chaosHarmThreshold === 'number' ? state.chaosHarmThreshold : ((ABYSS_HARD.HARM_CHAOS_THRESHOLD != null) ? ABYSS_HARD.HARM_CHAOS_THRESHOLD : 6))
+      : 0;
+  }
+
   function getChaosBuffChance(state, side) {
     if (state && state.mode === 'abyss') return 1;
     if (side !== 'player' || !state.tag) return 0.5;
@@ -608,19 +621,25 @@
     }
 
     state.stats.chaosEffects += 1;
+    const hardChaosLog = state.mode === 'abyss' && state.abyss && state.abyss.hard;
+    const chaosLogTitle = hardChaosLog
+      ? (def.kind === 'buff' ? '有益混沌' : '有害混沌')
+      : '混沌涌动';
     pushLog(
       state,
-      sideLabel(side) + '的混沌涌动：获得' + (def.kind === 'buff' ? '增益' : '减益') +
+      sideLabel(side) + '的' + chaosLogTitle + '：获得' + (def.kind === 'buff' ? '增益' : '减益') +
         '「' + def.name + '」——' + detail + '。',
       def.kind === 'buff' ? 'buff' : 'debuff'
     );
     return def;
   }
 
-  function rollChaosEffect(state, side) {
+  function rollChaosEffect(state, side, forcedKind) {
     let kind;
-    if (state && state.mode === 'abyss') {
-      kind = 'buff'; // 深渊：玩家只会获得有益混沌效果
+    if (forcedKind === 'buff' || forcedKind === 'debuff') {
+      kind = forcedKind; // 绝境：有益/有害混沌分别指定效果池
+    } else if (state && state.mode === 'abyss') {
+      kind = 'buff'; // 普通深渊：玩家只会获得有益混沌效果
     } else {
       const buffChance = getChaosBuffChance(state, side);
       kind = state.rng() < buffChance ? 'buff' : 'debuff';
@@ -630,17 +649,36 @@
     return applyChaosEffect(state, side, def);
   }
 
+  /** 有益混沌：消耗点数 +1，达到阈值获得一个有益效果（普通深渊/绝境通用；绝境与有害混沌分开计算）。 */
   function gainChaos(state, side, amount) {
     if (!state || amount <= 0) return [];
     if (state.mode === 'abyss' && side !== 'player') return []; // BOSS 不获得混沌
     const threshold = getChaosThreshold(state);
+    const isHard = state.mode === 'abyss' && state.abyss && state.abyss.hard;
     state.chaos[side] = (state.chaos[side] || 0) + amount;
     const triggered = [];
     let guard = 0;
     while (state.chaos[side] >= threshold && guard < 10) {
       guard += 1;
       state.chaos[side] -= threshold;
-      triggered.push(rollChaosEffect(state, side));
+      triggered.push(rollChaosEffect(state, side, isHard ? 'buff' : null));
+    }
+    return triggered;
+  }
+
+  /** 绝境有害混沌：被攻击 +1，达到阈值获得一个有害效果；与有益混沌分开计算。 */
+  function gainHarmChaos(state, side, amount) {
+    if (!state || amount <= 0) return [];
+    if (!(state.mode === 'abyss' && state.abyss && state.abyss.hard)) return [];
+    if (side !== 'player') return []; // 仅玩家有有害混沌
+    const threshold = getChaosHarmThreshold(state) || 6;
+    state.chaosHarm[side] = (state.chaosHarm[side] || 0) + amount;
+    const triggered = [];
+    let guard = 0;
+    while (state.chaosHarm[side] >= threshold && guard < 10) {
+      guard += 1;
+      state.chaosHarm[side] -= threshold;
+      triggered.push(rollChaosEffect(state, side, 'debuff'));
     }
     return triggered;
   }
@@ -1035,7 +1073,18 @@
       if (roundCap > 0) {
         const capRound = state.round ? state.round.number : 1;
         const alreadyDealt = state.damageByRound[capRound] || 0;
-        amount = Math.max(0, Math.min(amount, roundCap - alreadyDealt));
+        const capRemain = Math.max(0, roundCap - alreadyDealt);
+        const incoming = amount;
+        amount = Math.max(0, Math.min(amount, capRemain));
+        if (incoming > amount) {
+          out.roundCapAbsorbed = incoming - amount;
+          out.roundCapBefore = alreadyDealt;
+          if (capRemain <= 0) {
+            pushLog(state, '【星核稳固】本回合承伤已达上限（' + alreadyDealt + ' / ' + roundCap + '），本次 ' + incoming + ' 点伤害全部被星核吸收。', 'debuff');
+          } else {
+            pushLog(state, '【星核稳固】本回合已承受 ' + alreadyDealt + ' / ' + roundCap + ' 点伤害，本次 ' + incoming + ' 点中 ' + (incoming - amount) + ' 点被星核吸收（仅结算 ' + amount + ' 点）。', 'debuff');
+          }
+        }
       }
     }
     let mindBlockUsed = false;
@@ -1112,6 +1161,16 @@
         // 深渊：混沌只来自“每消耗 1 点行动点 +1”，受伤不获得。
         gainChaos(state, target.side, 1);
       }
+    }
+
+    // 绝境有害混沌：被渊主攻击 +1（无论护盾是否吸收；玩家存活时结算；与有益混沌分开）。
+    if (
+      state.mode === 'abyss' && state.abyss && state.abyss.hard &&
+      attackerSide === 'enemy' && target.side === 'player' &&
+      target.hp > 0 && state.phase !== 'finished' &&
+      !opts.counter && !opts.mindEntry
+    ) {
+      gainHarmChaos(state, 'player', 1);
     }
 
     if (mindBlockUsed && target.hp > 0 && state.phase !== 'finished') {
@@ -2130,6 +2189,8 @@
       spentMarkBonus: spentMarkBonus,
       spentMarkCount: spentMarkCount,
       bonusDamage: damageResult.bonusDamage || 0,
+      roundCapAbsorbed: damageResult.roundCapAbsorbed || 0,
+      roundCapBefore: damageResult.roundCapBefore || 0,
       marksAdded: marksAdded.reduce(function (sum, item) { return sum + item.count; }, 0),
       markAddedDetails: marksAdded,
       autoUlt: autoUlt,
@@ -2619,6 +2680,9 @@
     getShield: getShield,
     getChaosBuffChance: getChaosBuffChance,
     getChaosThreshold: getChaosThreshold,
+    getChaosHarmThreshold: getChaosHarmThreshold,
+    gainChaos: gainChaos,
+    gainHarmChaos: gainHarmChaos,
     applyChaosEffect: applyChaosEffect,
     getMark: getMark,
     findMarkDef: findMarkDef,

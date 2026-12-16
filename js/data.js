@@ -58,6 +58,8 @@
     ROUND_LIMIT: 50,
     SCORE_THRESHOLD: 1200,
     CHAOS_THRESHOLD: 6,
+    // 绝境双混沌：有益混沌（消耗点数+1，6点触发有益效果）；有害混沌（被攻击+1，6点触发有害效果）。
+    HARM_CHAOS_THRESHOLD: 6,
     LIMITED_COUNT: 3,
     ROUTE_LATE_BIAS: 0.9,
     EXPOSE_ROUNDS: 10,
@@ -1039,7 +1041,7 @@
   }
 
   return {
-    VERSION: '2.3.7',
+    VERSION: '2.3.8',
     ROUTE_COUNT: ROUTE_COUNT,
     ROUTE_LENGTH: ROUTE_LENGTH,
     CHAOS_THRESHOLD: CHAOS_THRESHOLD,
