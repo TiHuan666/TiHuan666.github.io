@@ -762,7 +762,7 @@
       '<div class="modal-card abyss-hard-select-card">' +
         '<p class="eyebrow">ABYSS · DESPERATE</p>' +
         '<h3>绝境 · 选择角色</h3>' +
-        '<p class="abyss-hard-intro">挑战绝境的当期渊主：<b>渊主 HP 固定 500</b>，<b>50 回合上限</b>；无签运、自动随机路线、仅有益混沌，流程与深渊普通模式一致。绝境没有星星与奖杯，<b>只按本局分数结算</b>。</p>' +
+        '<p class="abyss-hard-intro">挑战绝境的当期渊主：<b>渊主 HP 固定 1000</b>，<b>50 回合上限</b>；无签运、自动随机路线、仅有益混沌，流程与深渊普通模式一致。绝境没有星星与奖杯，<b>只按本局分数结算</b>。</p>' +
         '<div class="abyss-hard-boss-line"><span class="abyss-boss-glyph">' + boss.glyph + '</span><div><strong>' + boss.name + ' · ' + boss.title + '</strong><small>前 10 回合易伤 +' + Math.round(DATA.ABYSS_HARD.CORE_VULNERABILITY * 100) + '% · 第 11 回合起暴走 +' + Math.round(DATA.ABYSS_HARD.ENRAGE_DAMAGE_BONUS * 100) + '% · 星核稳固 ' + DATA.ABYSS_HARD.ROUND_DAMAGE_CAP + '/回合 · 吸收 ' + DATA.ABYSS_HARD.ACTION_DAMAGE_CAP + '/行动 · 噬能 · 重击破绽 · 噬击</small></div></div>' +
         '<div class="abyss-hard-char-grid">' + chars.map(function (char) {
           return '<button class="abyss-hard-char" type="button" data-hard-char="' + char.id + '" style="' + charStyle(char) + '" aria-label="使用' + char.name + '进入绝境">' +
@@ -872,7 +872,7 @@
         '<p class="result-reason">' + reason + '</p>' +
         '<div class="abyss-result-boss">' +
           '<span class="abyss-boss-glyph">' + (DATA.ABYSS_HARD_BOSS.glyph || '渊') + '</span>' +
-          '<div><strong>' + DATA.ABYSS_HARD_BOSS.name + ' · 绝境</strong><small>HP 500 · 50 回合上限 · 前10回合易伤 +' + Math.round(DATA.ABYSS_HARD.CORE_VULNERABILITY * 100) + '% / 第11回合起暴走</small></div>' +
+          '<div><strong>' + DATA.ABYSS_HARD_BOSS.name + ' · 绝境</strong><small>HP 1000 · 50 回合上限 · 前10回合易伤 +' + Math.round(DATA.ABYSS_HARD.CORE_VULNERABILITY * 100) + '% / 第11回合起暴走</small></div>' +
         '</div>' +
         '<div class="abyss-hard-score-wrap"><span class="abyss-hard-score-label">绝境得分</span><strong class="abyss-hard-score">' + Abyss.formatScore(score) + '</strong><span class="abyss-hard-tier-label">' + tier.label + '</span></div>' +
         '<div class="abyss-hard-legend">' + hardTierLegendHtml() + '</div>' +
@@ -883,7 +883,7 @@
           '<div><span>使用角色</span><strong>' + char.name + '</strong></div>' +
         '</div>' +
         '<div class="abyss-hard-note">绝境没有星星与奖杯，只按本局分数结算；不改变普通深渊的星数、最佳成绩与奖杯。50 回合内未击败渊主也按当前得分结算。</div>' +
-        '<div class="result-mode-row"><span class="result-mode-chip">绝境试炼 · 50 回合上限 · 渊主 HP 500 · 仅计分数</span></div>' +
+        '<div class="result-mode-row"><span class="result-mode-chip">绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 仅计分数</span></div>' +
         '<div class="result-actions has-abyss">' +
           '<button class="primary-button" id="result-hard-again" type="button"><span>再次挑战</span><small>同角色 · 新随机路线</small></button>' +
           '<button class="ghost-button result-home" id="result-hard-select" type="button">更换角色</button>' +
@@ -1681,7 +1681,7 @@
       modeBadge.classList.toggle('is-hard', isHardBattleBadge);
       modeBadge.classList.toggle('is-ladder', isLadderBattle);
       if (isHardBattleBadge) {
-        modeBadge.title = '绝境试炼 · 50 回合上限 · 渊主 HP 500 · 仅计分数 · 无星无杯';
+        modeBadge.title = '绝境试炼 · 50 回合上限 · 渊主 HP 1000 · 仅计分数 · 无星无杯';
       } else if (isAbyssBattle) {
         modeBadge.title = '深渊试炼 · 无签运 · 仅有益混沌 · 不参与天梯';
       } else if (isLadderBattle) {
@@ -1734,7 +1734,7 @@
           '<strong>' + battle.player.name + '</strong>' +
           '<small>' + battle.player.char.title + '</small>' +
         '</div>' +
-        '<div class="intro-center"><span class="intro-vs">VS</span><p>' + (isHardBattle ? '50 回合上限 · 渊主 HP 500' : (isAbyssBattle ? '无回合限制 · 每 25 回合重随机' : '第 1 / 25 回合')) + '</p><em>' + (isHardBattle ? '绝境试炼' : (isAbyssBattle ? '深渊试炼' : '签途对弈')) + '</em></div>' +
+        '<div class="intro-center"><span class="intro-vs">VS</span><p>' + (isHardBattle ? '50 回合上限 · 渊主 HP 1000' : (isAbyssBattle ? '无回合限制 · 每 25 回合重随机' : '第 1 / 25 回合')) + '</p><em>' + (isHardBattle ? '绝境试炼' : (isAbyssBattle ? '深渊试炼' : '签途对弈')) + '</em></div>' +
         '<div class="intro-fighter intro-enemy" style="' + charStyle(battle.enemy.char) + '">' +
           '<div class="intro-orbit">' + portraitImg(battle.enemy.char, 'intro-portrait') + '<span class="intro-glyph">' + battle.enemy.glyph + '</span></div>' +
           '<span class="intro-label">' + (isHardBattle ? '绝境渊主' : (isAbyssBattle ? '渊主' : '人机')) + '</span>' +

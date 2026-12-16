@@ -46,13 +46,13 @@
 
   /**
    * 深渊·绝境：打满 9 星后解锁；当期 3 名限定角色任选其一。
-   * - 与深渊普通模式同一套流程（无签运/自动路线/仅有益混沌/无混沌BOSS），但 BOSS 固定 500 生命；
+   * - 与深渊普通模式同一套流程（无签运/自动路线/仅有益混沌/无混沌BOSS），但 BOSS 固定 1000 生命；
    * - 50 回合上限；没有星星/奖杯，只显示分数与分数颜色档位；
    * - 数值与机制为绝境单独配置，不影响普通深渊。
    */
   const ABYSS_HARD = {
     id: 'abyss_hard',
-    BOSS_HP: 500,
+    BOSS_HP: 1000,
     MAX_ROUNDS: 50,
     ROUND_BLOCK: 25,
     ROUND_LIMIT: 50,
@@ -1012,13 +1012,13 @@
     ]
   };
 
-  /** 绝境 BOSS：同一渊主，生命固定 500；机制/数值可独立于深渊普通模式调整（不写角色名/角色专属状态）。 */
+  /** 绝境 BOSS：同一渊主，生命固定 1000；机制/数值可独立于深渊普通模式调整（不写角色名/角色专属状态）。 */
   const ABYSS_HARD_BOSS = JSON.parse(JSON.stringify(ABYSS_BOSS));
-  ABYSS_HARD_BOSS.stats.hp = 500;
+  ABYSS_HARD_BOSS.stats.hp = 1000;
   ABYSS_HARD_BOSS.title = '绝境渊主';
-  ABYSS_HARD_BOSS.difficulty = '500 生命 · 50 回合上限';
-  ABYSS_HARD_BOSS.passive.descHtml = '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">136%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">90</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">55%</span>（在星核吸收之后结算）。<br><b>重击破绽</b>：消耗 <span class="num">8</span> 点及以上行动点的技能，本次伤害提高 <span class="num">20%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>绝境中渊主生命固定 <span class="num">500</span>，50 回合内未分出胜负则按当前得分结算；渊主不会获得混沌值，也不会受到任何混沌效果影响。';
-  ABYSS_HARD_BOSS.passive.short = '绝境：HP500 · 前10回合易伤+136% · 第11回合起暴走 · 星核稳固90/行动24 · 噬能 · 重击破绽 · 噬击';
+  ABYSS_HARD_BOSS.difficulty = '1000 生命 · 50 回合上限';
+  ABYSS_HARD_BOSS.passive.descHtml = '战斗开始后的前 <span class="num">10</span> 回合，渊主的核心裸露在外：你对其造成的技能伤害提高 <span class="num">136%</span>（固定伤害不额外乘算）。<br>第 <span class="num">11</span> 回合起，核心闭合：不再易伤，渊主进入【暴走】，造成的伤害提高 <span class="num">50%</span>，持续到战斗结束。<br><b>星核稳固</b>：每回合最多受到 <span class="num">90</span> 点伤害，超出的伤害被渊核吸收（跨回合不累计）。<br><b>星核吸收</b>：每次技能行动最多造成 <span class="num">24</span> 点伤害，单次行动的溢出伤害被吸收（先按此上限截断）；<br><b>噬能</b>：不消耗行动点（0 费）的技能，其伤害降低 <span class="num">55%</span>（在星核吸收之后结算）。<br><b>重击破绽</b>：消耗 <span class="num">8</span> 点及以上行动点的技能，本次伤害提高 <span class="num">20%</span>（在星核吸收之后结算）。<br><b>噬击</b>：渊主的所有攻击都无法被格挡或反击。<br>绝境中渊主生命固定 <span class="num">1000</span>，50 回合内未分出胜负则按当前得分结算；渊主不会获得混沌值，也不会受到任何混沌效果影响。';
+  ABYSS_HARD_BOSS.passive.short = '绝境：HP1000 · 前10回合易伤+136% · 第11回合起暴走 · 星核稳固90/行动24 · 噬能 · 重击破绽 · 噬击';
 
   const SKILL_TYPE_LABEL = {
     normal: '普通技能',
@@ -1039,7 +1039,7 @@
   }
 
   return {
-    VERSION: '2.3.4',
+    VERSION: '2.3.5',
     ROUTE_COUNT: ROUTE_COUNT,
     ROUTE_LENGTH: ROUTE_LENGTH,
     CHAOS_THRESHOLD: CHAOS_THRESHOLD,
